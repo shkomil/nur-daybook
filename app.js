@@ -25,7 +25,7 @@ const CURS=['USD','AED','TJS'];
 const PRAY=[['fajr','Fajr','الفجر'],['dhuhr','Dhuhr','الظهر'],['asr','Asr','العصر'],['maghrib','Maghrib','المغرب'],['isha','Isha','العشاء']];
 const IVL=[1,2,4,7,15,30,60];
 const DEF={
- settings:{name:'',pin:'',theme:'auto',city:{name:'Dubai',lat:25.2048,lng:55.2708,tz:4,fajr:18.2,isha:18.2},base:'USD',rates:{USD:1,AED:3.6725,TJS:10.9},incomeTarget:0,budget:0,catBudgets:{},sadaqahPct:2.5,sources:['Offline job','Online work'],readTarget:12,quranTarget:2},
+ settings:{name:'',pin:'',theme:'auto',style:'mushaf',city:{name:'Dubai',lat:25.2048,lng:55.2708,tz:4,fajr:18.2,isha:18.2},base:'USD',rates:{USD:1,AED:3.6725,TJS:10.9},incomeTarget:0,budget:0,catBudgets:{},sadaqahPct:2.5,sources:['Offline job','Online work'],readTarget:12,quranTarget:2},
  tasks:{items:[]},
  daily:{prayers:{},dhikr:{items:[{id:'istighfar',name:'Astaghfirullah',ar:'أَسْتَغْفِرُ اللَّهَ',target:100},{id:'subhan',name:'SubhanAllah',ar:'سُبْحَانَ اللَّهِ',target:33},{id:'hamd',name:'Alhamdulillah',ar:'الْحَمْدُ لِلَّهِ',target:33},{id:'takbir',name:'Allahu Akbar',ar:'اللَّهُ أَكْبَرُ',target:34}],log:{}},quran:{},intention:{},adhkar:{}},
  money:{tx:[],debts:[],savings:[]},
@@ -206,6 +206,7 @@ const dayNo=()=>Math.floor(parseD(today()).getTime()/864e5+0.5);
 const pick=(arr,salt=0)=>arr.length?arr[(dayNo()+salt)%arr.length]:null;
 
 /* ---------------- view helpers ---------------- */
+const PIN=['home','today','prayer','dhikr','goals'];
 const NAV=[['home','Home','الرئيسية'],['today','Today','اليوم'],['prayer','Prayer','الصلاة'],['dhikr','Adhkar','الأذكار'],['money','Money','المال'],['goals','Goals','الأهداف'],['reading','Reading','القراءة'],['videos','Videos','المراجعة'],['notes','Notes','المذكرات'],['setup','Settings','الإعدادات']];
 const opt=(arr,sel)=>arr.map(a=>{const[v,l]=Array.isArray(a)?a:[a,a];return`<option value="${h(v)}"${v===sel?' selected':''}>${h(l)}</option>`}).join('');
 const barH=(p,cls='')=>`<div class="bar ${cls}"><i style="width:${p.toFixed(1)}%"></i></div>`;
@@ -380,7 +381,7 @@ V.setup=()=>{const s=st(),c=s.city,sc=Sync.cfg||{},ago=t=>t?new Date(t).toLocale
   <div class="row"><button class="btn" data-a="bk">Download backup</button>${Sync.key?'<button class="btn ghost" data-a="bkenc">Download locked backup</button>':''}</div>
   ${Backup.supported()?`<p class="small" style="margin-top:14px"><b>Automatic backup file</b> (laptop): Nur keeps one file on your computer up to date after every change.${Backup.handle?` Last written: <b>${h(ago(Backup.autoAt))}</b>.`:''}</p><div class="row">${!Backup.handle?'<button class="btn ghost" data-a="bkpick">Choose backup file</button>':Backup.perm!=='granted'?'<button class="btn gold" data-a="bkallow">Allow auto-backup</button><button class="btn ghost sm" data-a="bkpick">Change file</button>':'<span class="tag t">On</span><button class="btn ghost sm" data-a="bkpick">Change file</button>'}</div>`:'<p class="small mut" style="margin-top:12px">Automatic backup files work in Chrome or Edge on a laptop. On the phone, use Download backup and save it to Files or Google Drive.</p>'}
   <form class="f" data-f="restore" style="margin-top:14px"><label class="w">Restore from a backup file<input type="file" name="file" accept=".json,application/json" required></label><button class="btn ghost">Restore</button></form></div>
- <div class="card"><h3>You</h3><form class="f" data-f="prof"><label class="w">Your name<input name="name" value="${h(s.name)}" maxlength="60"></label><label>Monthly salary target (${h(s.base)})<input name="incomeTarget" type="number" min="0" value="${num(s.incomeTarget)}"></label><label>Monthly spending budget (${h(s.base)})<input name="budget" type="number" min="0" value="${num(s.budget)}"></label><label>Sadaqah goal (% of income)<input name="sadaqahPct" type="number" min="0" step="0.5" value="${num(s.sadaqahPct)}"></label><label>Books per year<input name="readTarget" type="number" min="0" value="${num(s.readTarget)}"></label><label>Quran pages per day<input name="quranTarget" type="number" min="0" value="${num(s.quranTarget)}"></label><label class="w">Income sources (comma separated)<input name="sources" value="${h(s.sources.join(', '))}"></label><label>Look<select name="theme">${opt([['auto','Follow device'],['light','Day — cream paper'],['dark','Night — dark green']],s.theme||'auto')}</select></label><button class="btn">Save</button></form></div>
+ <div class="card"><h3>You</h3><form class="f" data-f="prof"><label class="w">Your name<input name="name" value="${h(s.name)}" maxlength="60"></label><label>Monthly salary target (${h(s.base)})<input name="incomeTarget" type="number" min="0" value="${num(s.incomeTarget)}"></label><label>Monthly spending budget (${h(s.base)})<input name="budget" type="number" min="0" value="${num(s.budget)}"></label><label>Sadaqah goal (% of income)<input name="sadaqahPct" type="number" min="0" step="0.5" value="${num(s.sadaqahPct)}"></label><label>Books per year<input name="readTarget" type="number" min="0" value="${num(s.readTarget)}"></label><label>Quran pages per day<input name="quranTarget" type="number" min="0" value="${num(s.quranTarget)}"></label><label class="w">Income sources (comma separated)<input name="sources" value="${h(s.sources.join(', '))}"></label><label>Design<select name="style">${opt([['mushaf','Mushaf (cream, green, gold)'],['blue','Blue & White']],s.style||'mushaf')}</select></label><label>Day or night<select name="theme">${opt([['auto','Follow device'],['light','Day'],['dark','Night']],s.theme||'auto')}</select></label><button class="btn">Save</button></form></div>
  <div class="card"><h3>PIN lock</h3><p class="small mut">${s.pin?'A PIN is set. Nur asks for it each time it opens.':'Add a 4–8 digit PIN so Nur asks for it every time it opens.'}</p><form class="f" data-f="pin"><label>New PIN<input name="p1" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><label>Repeat PIN<input name="p2" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><button class="btn">${s.pin?'Change PIN':'Set PIN'}</button></form>${s.pin?'<button class="btn ghost sm" style="margin-top:10px" data-a="pinoff">Remove PIN</button>':''}
   <h3 style="margin-top:18px">Reminders</h3><p class="small mut">Prayer times, morning and evening adhkar, task times and an istighfar nudge at 8 PM. They work while Nur is open or running in the background; fully closed-app reminders come with the Android/iOS version.</p>${Notify.on?'<span class="tag t">On</span> <button class="btn sm ghost" data-a="noff">Turn off</button>':'<button class="btn sm" data-a="non">Turn on reminders</button>'}
   ${installEvt&&!standalone()?'<h3 style="margin-top:18px">Install</h3><button class="btn gold" data-a="install">Install Nur on this device</button>':!standalone()?'<p class="small mut" style="margin-top:14px"><b>Install:</b> on iPhone, tap Share → Add to Home Screen. On Android or a laptop, use the browser menu → Install app.</p>':''}</div>
@@ -453,18 +454,32 @@ document.addEventListener('selectionchange',()=>{if(!Reader.el||Reader.kind==='e
 document.addEventListener('keydown',e=>{if(!Reader.el)return;if(e.key==='Escape')Reader.close();if(Reader.kind!=='epub'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){if(e.key==='ArrowRight')Reader.move(1);if(e.key==='ArrowLeft')Reader.move(-1)}});
 addEventListener('resize',()=>{if(Reader.el&&Reader.kind==='pdf'){clearTimeout(Reader.rt);Reader.rt=setTimeout(()=>Reader.pdfRender(),250)}});
 
+
+/* ---------------- look switch & menu ---------------- */
+const styleSwitch=()=>{const s=st();return`<b>Design</b><div class="seg" role="group" aria-label="Design"><button data-a="look" data-k="style" data-v="mushaf" class="${s.style!=='blue'?'on':''}">Mushaf</button><button data-a="look" data-k="style" data-v="blue" class="${s.style==='blue'?'on':''}">Blue</button></div><div class="seg" role="group" aria-label="Day or night"><button data-a="look" data-k="theme" data-v="auto" class="${(s.theme||'auto')==='auto'?'on':''}">Auto</button><button data-a="look" data-k="theme" data-v="light" class="${s.theme==='light'?'on':''}">Day</button><button data-a="look" data-k="theme" data-v="dark" class="${s.theme==='dark'?'on':''}">Night</button></div>`};
+function openSheet(){closeSheet();const d=document.createElement('div');d.className='sheet';d.id='sheet';const sc=Sync.cfg||{};
+ d.innerHTML=`<div class="in" role="dialog" aria-label="All sections"><div class="row between"><h2>All sections</h2><button class="x" data-a="sheetx" aria-label="Close">×</button></div>
+ <div class="tiles">${NAV.map(([k,l,ar])=>`<a href="#${k}" class="${k===ui.view?'on':''}"><span class="ar" lang="ar">${ar}</span><span>${l}</span></a>`).join('')}</div>
+ <div style="display:grid;gap:8px">${styleSwitch()}</div>
+ <div class="row between" style="margin-top:16px"><span class="small mut">${sc.refresh?'Signed in as <b>'+h(sc.email||'')+'</b>':'Not signed in to sync'}</span>${sc.refresh?'<button class="btn sm ghost" data-a="sbout">Sign out</button>':'<a class="btn sm" href="#setup">Sign in</a>'}</div></div>`;
+ document.body.append(d);d.addEventListener('click',e=>{if(e.target===d||e.target.closest('.tiles a')||e.target.closest('a.btn'))closeSheet()})}
+function closeSheet(){$('#sheet')?.remove()}
+let navOpen=true;try{navOpen=localStorage.getItem('nur-nav')!=='0'}catch(e){}
+function setNav(o){navOpen=o;try{localStorage.setItem('nur-nav',o?'1':'0')}catch(e){}document.querySelector('.app').classList.toggle('closed',!o)}
+
 /* ---------------- render ---------------- */
 let pendingRender=false;
 function typing(){const a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#main').contains(a)&&a.type!=='file'}
 document.addEventListener('focusout',()=>setTimeout(()=>{if(pendingRender&&!typing()){pendingRender=false;render()}},50));
-function applyTheme(){const t=st().theme;if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;
- const m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)?'#08120e':'#0f4a37'}
+function applyTheme(){const t=st().theme;document.documentElement.dataset.style=st().style==='blue'?'blue':'mushaf';if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;
+ const m=document.querySelector('meta[name=theme-color]');if(m){const dk=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches),bl=st().style==='blue';m.content=bl?(dk?'#070d18':'#0f2a5c'):(dk?'#08120e':'#0f4a37')}}
 function render(){const v=V[ui.view]?ui.view:'home';ui.view=v;applyTheme();
- $('#navl').innerHTML=NAV.map(([k,l,ar])=>`<a href="#${k}" class="${k===v||(v==='names'&&k==='home')?'on':''}"><span>${l}</span><span class="ar" lang="ar">${ar}</span></a>`).join('');
+ $('#navl').innerHTML=NAV.map(([k,l,ar])=>`<a href="#${k}" class="${k===v||(v==='names'&&k==='home')?'on':''} ${PIN.includes(k)?'pin':''}"><span>${l}</span><span class="ar" lang="ar">${ar}</span></a>`).join('')+`<a href="#more" class="more" data-a="menu"><span>More</span><span class="ar" lang="ar" aria-hidden="true">☰</span></a>`;
+ const sb=$('#stylebox');if(sb)sb.innerHTML=styleSwitch();
  const y=scrollY;$('#main').innerHTML=V[v]();scrollTo(0,y);
  const q=$('#q');if(q)q.addEventListener('input',()=>{ui.q=q.value;$('#nl').innerHTML=notesList()})}
 function route(){const v=(location.hash||'#home').slice(1);ui.view=V[v]?v:'home';render();scrollTo(0,0);const a=document.querySelector('nav a.on');if(a&&a.scrollIntoView)a.scrollIntoView({inline:'center',block:'nearest'})}
-addEventListener('hashchange',route);
+addEventListener('hashchange',()=>{closeSheet();route()});
 
 let tT;function toast(msg,undo){const o=$('#ov');o.querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');const s=document.createElement('span');s.textContent=msg;d.append(s);
  if(undo){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>{undo();d.remove()};d.append(b)}o.append(d);clearTimeout(tT);tT=setTimeout(()=>d.remove(),5000)}
@@ -475,6 +490,8 @@ const findT=id=>S.tasks.items.find(t=>t.id===id);
 const busy=async(btn,fn)=>{if(btn){btn.disabled=true}try{await fn()}catch(e){toast(e.message||'Something went wrong')}finally{if(btn)btn.disabled=false}};
 const A={
  go(d){location.hash='#'+d.v},
+ menu(){openSheet()},sheetx(){closeSheet()},navx(){setNav(false)},navo(){setNav(true)},
+ look(d){st()[d.k]=d.v;save('settings');const sh=$('#sheet');if(sh){openSheet()}},
  ropen(d){Reader.open(d.id)},rclose(){Reader.close()},rprev(){Reader.move(-1)},rnext(){Reader.move(1)},rsave(){Reader.savePassage()},rsize(d){Reader.resize(num(d.n))},
  async rdrop(d){await Reader.drop(d.id);toast('File removed from this device. Notes are kept.');render()},
  tdone(d){const t=findT(d.id);if(!t)return;t.done=t.done||{};const k=t.repeat==='once'?t.date:today();if(t.done[k])delete t.done[k];else t.done[k]=1;save('tasks')},
@@ -520,7 +537,7 @@ const A={
  async install(){if(!installEvt)return;installEvt.prompt();await installEvt.userChoice.catch(()=>{});installEvt=null;render()},
  mode(d,b){const f=b.form;if(f)f.elements.mode.value=d.v;if(f&&f.reportValidity())f.requestSubmit()},
  sbnow(d,b){busy(b,()=>Sync.run(true))},
- sbout(d,b){busy(b,async()=>{await Sync.signOut();toast('Signed out on this device. Your data stays here.');render()})},
+ sbout(d,b){closeSheet();busy(b,async()=>{await Sync.signOut();toast('Signed out on this device. Your data stays here.');render()})},
  async copysql(){try{await navigator.clipboard.writeText(SQL);toast('SQL copied')}catch(e){toast('Select the text and copy it')}}
 };
 const F={
@@ -538,7 +555,7 @@ const F={
  bnote(v,f){const b=S.books.items.find(b=>b.id===f.dataset.id);if(b){b.notes=b.notes||[];b.notes.push({id:uid(),text:v.text.trim(),page:v.page,date:today()});save('books')}},
  video(v){S.videos.items.push({id:uid(),title:v.title.trim(),url:v.url.trim(),note:v.note.trim(),level:0,reviews:0,next:today(),added:today()});save('videos');toast('Added — due today')},
  note(v){S.notes.items.push({id:uid(),title:v.title.trim(),body:v.body,tags:v.tags.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean),kind:v.kind,date:today(),pin:false});save('notes');toast('Saved')},
- prof(v){const s=st();s.name=v.name.trim();s.theme=v.theme;for(const k of['incomeTarget','budget','sadaqahPct','readTarget','quranTarget'])s[k]=num(v[k]);s.sources=v.sources.split(',').map(x=>x.trim()).filter(Boolean);save('settings');toast('Saved')},
+ prof(v){const s=st();s.name=v.name.trim();s.theme=v.theme;s.style=v.style;for(const k of['incomeTarget','budget','sadaqahPct','readTarget','quranTarget'])s[k]=num(v[k]);s.sources=v.sources.split(',').map(x=>x.trim()).filter(Boolean);save('settings');toast('Saved')},
  async pin(v){if(v.p1!==v.p2)return toast('The two PINs don’t match');st().pin=await hash(v.p1);unlocked(true);save('settings');toast('PIN set')},
  city(v){Object.assign(st().city,{name:v.name.trim()||'Dubai',lat:num(v.lat),lng:num(v.lng),tz:num(v.tz),fajr:num(v.fajr),isha:num(v.isha)});save('settings');toast('Location saved')},
  cur(v){const s=st();s.base=v.base;for(const k of CURS)s.rates[k]=k==='USD'?1:(num(v['r_'+k])||s.rates[k]);save('settings');toast('Currencies saved')},
@@ -565,7 +582,7 @@ function checkLock(){if(!st().pin||unlocked()||$('.lock'))return;const o=documen
 (async()=>{
  applyLoaded(await idb.get('state'));
  await Promise.all([Sync.load(),Backup.load(),Notify.load(),Reader.load()]);
- route();checkLock();Notify.plan();Sync.run();
+ setNav(navOpen);route();checkLock();Notify.plan();Sync.run();
  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
  setInterval(()=>{if(!typing()&&(ui.view==='home'||ui.view==='prayer'))render()},60000);
 })();
