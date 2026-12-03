@@ -993,74 +993,126 @@ const hsh=s=>{let x=0;for(const c of String(s))x=(x*31+c.charCodeAt(0))|0;return
 function leadPos(L){if(L.lat&&L.lng)return[+L.lng,+L.lat];const j=hsh(L.id),jx=((j&1023)/1023-.5),jy=(((j>>10)&1023)/1023-.5),txt=((L.addr||'')+' '+(L.city||'')).toLowerCase();
  if(L.country==='HK'){for(const k in HKD)if(txt.includes(k)){const p=HKD[k];return[p[0]+jx*.012,p[1]+jy*.01]}return[114.17+jx*.06,22.31+jy*.04]}
  const c=CITY[(L.city||'').toLowerCase().trim()];if(c)return[c[0]+jx*.08,c[1]+jy*.06];const C=CTRY[L.country];if(C)return[C.lng+jx*1.2,C.lat+jy*.9];return[0,0]}
+const tcase=x=>String(x||'').toLowerCase().replace(/(^|[\s-])\S/g,c=>c.toUpperCase());
+function leadCity(L){if(L.country==='HK'){const t=((L.addr||'')+' '+(L.city||'')).toLowerCase();for(const k in HKD)if(k!=='kowloon'&&t.includes(k))return tcase(k);return t.includes('kowloon')?'Kowloon':'Hong Kong (other)'}const c=String(L.city||'').split(/[,;/]/)[0].trim();return c?tcase(c):'City not set'}
 const LSTAT=[['New','#2563eb'],['Contacted','#f59e0b'],['Replied','#8b5cf6'],['Negotiating','#0ea5a4'],['Supplier ✓','#10b981'],['Not relevant','#94a3b8']];
 const statColor=s=>(LSTAT.find(x=>x[0]===s)||LSTAT[0])[1];
-const LD={map:null,ready:false,sel:'',hide:false,
+const LD={map:null,ready:false,sel:'',city:'',hide:false,
  items(){return S.leads.items||[]},
  async seed(){if(S.leads.seeded||this.items().length)return;try{const r=await fetch('leads-seed.json',{cache:'no-cache'});if(!r.ok)return;const a=await r.json();S.leads.items=mergeData(a,S.leads.items||[]);S.leads.seeded=true;save('leads');toast(a.length+' supplier leads loaded')}catch(e){}},
- filtered(){const f=ui.lf||{},q=(f.q||'').toLowerCase().trim();return this.items().filter(L=>(!this.sel||L.country===this.sel)&&(!f.brand||(f.brand==='Other'?!/apple|iphone|samsung/i.test((L.brands||'')+(L.products||'')):new RegExp(f.brand==='Apple'?'apple|iphone':'samsung','i').test((L.brands||'')+' '+(L.products||'')+' '+(L.models||''))))&&(!f.status||L.status===f.status)&&(!q||[L.name,L.alt,L.city,L.addr,L.brands,L.products,L.models,L.contacts,L.notes,(L.phones||[]).join(' '),(L.wa||[]).join(' '),(L.emails||[]).join(' '),L.sid].join(' ').toLowerCase().includes(q)))},
+ filtered(loc=true){const f=ui.lf||{},q=(f.q||'').toLowerCase().trim(),td=today(),wk=Date.now()-7*864e5;return this.items().filter(L=>(!loc||!this.sel||L.country===this.sel)&&(!loc||!this.city||leadCity(L)===this.city)&&(!f.brand||(f.brand==='Other'?!/apple|iphone|samsung|galaxy/i.test((L.brands||'')+(L.products||'')+(L.models||'')):new RegExp(f.brand==='Apple'?'apple|iphone':'samsung|galaxy','i').test((L.brands||'')+' '+(L.products||'')+' '+(L.models||''))))&&(!f.status||(L.status||'New')===f.status)
+  &&(!f.has||(f.has==='wa'?(L.wa||[]).length:f.has==='email'?(L.emails||[]).length:f.has==='prices'?(L.prices||[]).length:f.has==='phone'?(L.phones||[]).length+(L.wa||[]).length:f.has==='notes'?(L.log||[]).length||L.notes:1))
+  &&(!f.fu||(L.fu&&L.fu<=td))&&(!f.upd||(L.upd||0)>wk)
+  &&(!q||[L.name,L.alt,L.city,L.addr,L.brands,L.products,L.models,L.contacts,L.notes,(L.log||[]).map(x=>x.t).join(' '),(L.phones||[]).join(' '),(L.wa||[]).join(' '),(L.emails||[]).join(' '),L.sid].join(' ').toLowerCase().includes(q)))},
+ base(){return this.filtered(false)},
  byCountry(list){const m={};for(const L of list){const k=L.country||'??';m[k]=(m[k]||0)+1}return Object.entries(m).sort((a,b)=>b[1]-a[1])},
- geo(){const all=this.items(),bc=this.byCountry(all);
+ byCity(iso){const m={};for(const L of this.base()){if(iso&&L.country!==iso)continue;const k=L.country+'|'+leadCity(L);(m[k]=m[k]||{iso:L.country,name:leadCity(L),ls:[]}).ls.push(L)}
+  return Object.values(m).map(c=>{const ps=c.ls.map(leadPos);c.n=c.ls.length;c.pos=[ps.reduce((a,p)=>a+p[0],0)/ps.length,ps.reduce((a,p)=>a+p[1],0)/ps.length];return c}).sort((a,b)=>b.n-a.n)},
+ geo(){const all=this.base(),bc=this.byCountry(all);
   return{c:{type:'FeatureCollection',features:bc.filter(([k])=>CTRY[k]).map(([k,n])=>{const C=CTRY[k],cp=CITY[(all.find(L=>L.country===k&&CITY[(L.city||'').toLowerCase()])||{}).city?.toLowerCase()];return{type:'Feature',properties:{iso:k,n,name:C.name},geometry:{type:'Point',coordinates:k==='HK'?[114.17,22.31]:[C.lng,C.lat]}}})},
-   l:{type:'FeatureCollection',features:all.filter(L=>L.country&&L.country!=='??').map(L=>({type:'Feature',properties:{id:L.id,name:L.name,st:statColor(L.status)},geometry:{type:'Point',coordinates:leadPos(L)}}))}}},
+   l:{type:'FeatureCollection',features:all.filter(L=>L.country&&L.country!=='??').map(L=>({type:'Feature',properties:{id:L.id,name:L.name,st:statColor(L.status),fresh:(L.upd||0)>Date.now()-864e5},geometry:{type:'Point',coordinates:leadPos(L)}}))}}},
  async initMap(){const el=$('#lmap');if(!el)return;if(this.map&&this.map.getContainer()===el.querySelector('.lcanvas'))return;
   try{if(!document.querySelector('link[href="maplibre-gl.css"]')){const l=document.createElement('link');l.rel='stylesheet';l.href='maplibre-gl.css';document.head.append(l)}await loadScript('maplibre-gl.js');for(let i=0;i<100&&!window.maplibregl;i++)await new Promise(r=>setTimeout(r,50));if(!window.maplibregl)throw 0;if(!$('#lmap')||(this.map&&this.map.getContainer()===el.querySelector('.lcanvas')))return}catch(e){el.querySelector('.lhint').textContent='The map needs internet the first time.';return}
   if(!navigator.onLine){el.querySelector('.lhint').textContent='Offline — the map needs internet. Your leads below still work.';}
-  if(this.map){try{this.map.remove()}catch(e){}}
+  if(this.map){try{this.cam={center:this.map.getCenter(),zoom:this.map.getZoom()};this.map.remove()}catch(e){}}this.ready=false;this.mk=[];
   const dk=document.documentElement.dataset.theme==='dark';
-  const m=this.map=new maplibregl.Map({container:el.querySelector('.lcanvas'),style:'https://tiles.openfreemap.org/styles/'+(dk?'dark':'liberty'),center:[62,30],zoom:innerWidth<700?1:1.7,attributionControl:{compact:true},dragRotate:false,pitchWithRotate:false,cooperativeGestures:false});
+  const m=this.map=new maplibregl.Map({container:el.querySelector('.lcanvas'),style:'https://tiles.openfreemap.org/styles/'+(dk?'dark':'liberty'),center:this.cam?this.cam.center:[62,30],zoom:this.cam?this.cam.zoom:innerWidth<700?1:1.7,attributionControl:{compact:true},dragRotate:false,pitchWithRotate:false,cooperativeGestures:false});
   m.doubleClickZoom.disable();m.on('error',e=>console.warn('map',e&&e.error&&e.error.message));m.touchZoomRotate.disableRotation();
-  m.on('load',()=>{const g=this.geo();
-   m.addSource('lc',{type:'geojson',data:g.c});m.addSource('ll',{type:'geojson',data:g.l,cluster:true,clusterRadius:42,clusterMaxZoom:13});
-   const blue='#2463eb';
-   m.addLayer({id:'lc-c',type:'circle',source:'lc',maxzoom:5,paint:{'circle-color':blue,'circle-radius':['step',['get','n'],15,10,18,50,22,200,27,1000,33],'circle-stroke-color':'#fff','circle-stroke-width':2.5,'circle-opacity':.95}});
-   m.addLayer({id:'lc-t',type:'symbol',source:'lc',maxzoom:5,layout:{'text-field':['to-string',['get','n']],'text-font':['Noto Sans Bold'],'text-size':['step',['get','n'],12,100,14,1000,16],'text-allow-overlap':true},paint:{'text-color':'#fff'}});
-   m.addLayer({id:'ll-c',type:'circle',source:'ll',minzoom:5,filter:['has','point_count'],paint:{'circle-color':blue,'circle-radius':['step',['get','point_count'],15,10,19,50,24],'circle-stroke-color':'#fff','circle-stroke-width':2.5}});
-   m.addLayer({id:'ll-t',type:'symbol',source:'ll',minzoom:5,filter:['has','point_count'],layout:{'text-field':['get','point_count_abbreviated'],'text-font':['Noto Sans Bold'],'text-size':13,'text-allow-overlap':true},paint:{'text-color':'#fff'}});
-   m.addLayer({id:'ll-p',type:'circle',source:'ll',minzoom:5,filter:['!',['has','point_count']],paint:{'circle-color':['get','st'],'circle-radius':8,'circle-stroke-color':'#fff','circle-stroke-width':2.5}});
-   m.addLayer({id:'ll-n',type:'symbol',source:'ll',minzoom:11,filter:['!',['has','point_count']],layout:{'text-field':['get','name'],'text-font':['Noto Sans Regular'],'text-size':11,'text-offset':[0,1.3],'text-anchor':'top','text-optional':true},paint:{'text-color':dk?'#e6edf7':'#0b1f3a','text-halo-color':dk?'#0b1220':'#fff','text-halo-width':1.5}});
-   for(const id of['lc-c','ll-c','ll-p'])m.on('mouseenter',id,()=>m.getCanvas().style.cursor='pointer'),m.on('mouseleave',id,()=>m.getCanvas().style.cursor='');
-   let ct=null;
-   m.on('click','lc-c',e=>{const f=e.features[0];clearTimeout(ct);ct=setTimeout(()=>{this.pick(f.properties.iso);new maplibregl.Popup({closeButton:false,offset:16}).setLngLat(f.geometry.coordinates).setHTML(`<b>${h(f.properties.name)}</b><br>${f.properties.n} leads`).addTo(m)},230)});
-   m.on('dblclick','lc-c',e=>{clearTimeout(ct);const f=e.features[0];this.pick(f.properties.iso);m.flyTo({center:f.geometry.coordinates,zoom:f.properties.iso==='HK'?10.5:5.5})});
-   m.on('click','ll-c',async e=>{const f=e.features[0];const z=await m.getSource('ll').getClusterExpansionZoom(f.properties.cluster_id);m.easeTo({center:f.geometry.coordinates,zoom:z+.3})});
-   m.on('click','ll-p',e=>openLead(e.features[0].properties.id));
-   this.ready=true;this.applyHide()})},
- refresh(){if(!this.map||!this.ready)return;const g=this.geo();this.map.getSource('lc')?.setData(g.c);this.map.getSource('ll')?.setData(g.l)},
- applyHide(){if(!this.map||!this.ready)return;for(const id of['lc-c','lc-t','ll-c','ll-t','ll-p','ll-n'])this.map.setLayoutProperty(id,'visibility',this.hide?'none':'visible')},
- pick(iso){this.sel=this.sel===iso?'':iso;paintLeads()},
- focus(iso){const C=CTRY[iso];if(!this.map||!C)return;this.map.flyTo({center:iso==='HK'?[114.17,22.31]:[C.lng,C.lat],zoom:iso==='HK'?10.5:4.5})}
+  m.on('load',()=>{this.ready=true;this.draw()});m.on('moveend',()=>this.draw())},
+ mk:[],
+ draw(){const m=this.map;if(!m||!this.ready)return;for(const x of this.mk)x.remove();this.mk=[];if(this.hide)return;
+  const z=m.getZoom(),g=this.geo(),add=(ll,el)=>{const k=new maplibregl.Marker({element:el,anchor:'center'}).setLngLat(ll).addTo(m);this.mk.push(k)};
+  const bub=(n,cls)=>{const e=document.createElement('div');e.className='lbub '+(cls||'');const r=n>=1000?34:n>=200?28:n>=50?24:n>=10?20:17;e.style.width=e.style.height=r*2+'px';e.textContent=n>=1000?(n/1000).toFixed(1)+'k':n;return e};
+  if(z>=4&&z<11){const gs=[];for(const c of this.byCity()){if(c.iso==='??')continue;const pt=m.project(c.pos);const g2=gs.find(g=>Math.hypot(g.x-pt.x,g.y-pt.y)<64);if(g2){g2.cs.push(c)}else gs.push({x:pt.x,y:pt.y,cs:[c]})}
+   for(const g2 of gs){const n=g2.cs.reduce((a,c)=>a+c.n,0);if(g2.cs.length===1){const c=g2.cs[0],e=bub(c.n,'city'+(this.city===c.name?' on':''));e.title=c.name+' · '+c.n+' leads';const lab=document.createElement('span');lab.className='lbl';lab.textContent=c.name;e.append(lab);
+     e.addEventListener('click',ev=>{ev.stopPropagation();this.pickCity(c.iso,c.name,true)});add(c.pos,e)}
+    else{const e=bub(n,'city grp'),pos=[g2.cs.reduce((a,c)=>a+c.pos[0]*c.n,0)/n,g2.cs.reduce((a,c)=>a+c.pos[1]*c.n,0)/n];e.title=g2.cs.map(c=>c.name+' '+c.n).join(', ');const lab=document.createElement('span');lab.className='lbl';lab.textContent=g2.cs.length+' areas';e.append(lab);
+     e.addEventListener('click',ev=>{ev.stopPropagation();m.easeTo({center:pos,zoom:Math.min(z+1.5,10.9)})});add(pos,e)}}return}
+  if(z<4){const mxn=Math.max(1,...g.c.features.map(f=>f.properties.n));for(const f of g.c.features){const p=f.properties,e=bub(p.n,this.sel===p.iso?'on':'');const t=Math.sqrt(p.n/mxn);e.style.background=`hsl(${215+t*10} ${70+t*20}% ${62-t*22}%)`;e.title=p.name+' · '+p.n+' leads — click to open its cities';const lab=document.createElement('span');lab.className='lbl';lab.textContent=p.name;e.append(lab);
+    e.addEventListener('click',ev=>{ev.stopPropagation();if(this.sel!==p.iso)this.pick(p.iso);this.focus(p.iso)});
+    add(f.geometry.coordinates,e)}return}
+  const b=m.getBounds().toArray(),cell=z>=13?26:56,cl=[];
+  for(const f of g.l.features){const c=f.geometry.coordinates;if(c[0]<b[0][0]-1||c[0]>b[1][0]+1||c[1]<b[0][1]-1||c[1]>b[1][1]+1)continue;const pt=m.project(c);let best=null,bd=cell*cell;for(const g2 of cl){const dx=g2.x-pt.x,dy=g2.y-pt.y,d=dx*dx+dy*dy;if(d<bd){bd=d;best=g2}}if(best){best.fs.push(f);const n=best.fs.length;best.x+=(pt.x-best.x)/n;best.y+=(pt.y-best.y)/n}else cl.push({x:pt.x,y:pt.y,fs:[f]})}
+  for(const {fs} of cl){if(fs.length===1){const f=fs[0],e=document.createElement('div');e.className='ldot'+(f.properties.fresh?' fresh':'');e.style.background=f.properties.st;e.title=f.properties.name;
+     if(z>=11){const t=document.createElement('span');t.textContent=f.properties.name;e.append(t)}
+     e.addEventListener('click',ev=>{ev.stopPropagation();openLead(f.properties.id)});add(f.geometry.coordinates,e)}
+   else{const lng=fs.reduce((a,f)=>a+f.geometry.coordinates[0],0)/fs.length,lat=fs.reduce((a,f)=>a+f.geometry.coordinates[1],0)/fs.length,e=bub(fs.length);
+     e.addEventListener('click',ev=>{ev.stopPropagation();m.easeTo({center:[lng,lat],zoom:Math.min(z+2,16)})});add([lng,lat],e)}}},
+ refresh(){this.draw()},
+ applyHide(){this.draw()},
+ pick(iso){this.sel=this.sel===iso?'':iso;this.city='';ui.llim=60;paintLeads();this.draw()},
+ pickCity(iso,name,fly){const off=this.city===name&&this.sel===iso;this.sel=iso;this.city=off?'':name;ui.llim=60;paintLeads();this.draw();
+  if(fly&&this.map){const c=this.byCity(iso).find(x=>x.name===name);if(off)this.focus(iso);else if(c)this.map.flyTo({center:c.pos,zoom:iso==='HK'?14:12})}},
+ focus(iso){const C=CTRY[iso];if(!this.map||!C)return;this.map.flyTo({center:iso==='HK'?[114.17,22.31]:[C.lng,C.lat],zoom:iso==='HK'?10:5.2})}
 };
 window.NUR_LD=LD;
-function leadsSidebar(){const all=LD.items(),bc=LD.byCountry(all),mx=bc.length?bc[0][1]:1;
+/* ---- supplier CRM extras: filters bar, pipeline, activity, messages ---- */
+function touch(L,k,t){L.upd=Date.now();(L.log=L.log||[]).unshift({id:uid(),d:new Date().toISOString(),k,t});if(L.log.length>200)L.log.length=200}
+function leadFilterBar(){const f=ui.lf||{},ch=(k,v,l)=>`<button class="chip ${(f[k]||'')===v?'on':''}" data-a="lf" data-k="${k}" data-v="${(f[k]||'')===v&&v?'':v}">${l}</button>`;const td=today(),due=LD.base().filter(L=>L.fu&&L.fu<=td).length;
+ return`<div class="lfilters"><input id="lq" type="search" placeholder="Search company, address, phone, email, model, note…" value="${h(f.q||'')}" class="grow">
+ <select data-c="lstatus" aria-label="Status filter" style="width:auto"><option value="">All statuses</option>${opt(LSTAT.map(x=>x[0]),f.status||'')}</select></div>
+ <div class="lfrow"><span class="lfl">Brand</span>${['','Apple','Samsung','Other'].map(b=>`<button class="chip ${(f.brand||'')===b?'on':''}" data-a="lf" data-k="brand" data-v="${b}">${b||'All'}</button>`).join('')}</div>
+ <div class="lfrow"><span class="lfl">Has</span>${ch('has','wa','💬 WhatsApp')}${ch('has','phone','📞 Phone')}${ch('has','email','✉ Email')}${ch('has','prices','💲 Prices')}${ch('has','notes','📝 My notes')}</div>
+ <div class="lfrow"><span class="lfl">Live</span>${ch('fu','1','⏰ Follow-up due'+(due?` <b class="lbadge">${due}</b>`:''))}${ch('upd','1','🟢 Updated this week')}${Object.values(f).some(Boolean)?`<button class="chip" data-a="lfclear">✕ Clear filters</button>`:''}</div>`}
+function leadTabs(){const v=ui.lv||'list';return`<div class="lvt">${[['list','📋 List'],['board','🗂 Pipeline'],['activity','🕑 Activity']].map(([k,l])=>`<button class="${v===k?'on':''}" data-a="lview" data-v="${k}">${l}</button>`).join('')}<span class="grow"></span><span class="btn sm ghost filebtn">⬆ Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" data-c="limport" multiple aria-label="Import leads"></span><button class="btn sm ghost" data-a="ladd">+ Add lead</button><button class="btn sm ghost" data-a="lexport">⬇ Export</button></div>`}
+function leadBody(){const v=ui.lv||'list';if(v==='board')return leadBoard();if(v==='activity')return leadActivity();return leadRows()}
+function leadBoard(){const list=LD.filtered(),td=today();
+ return`<div class="lboard">${LSTAT.map(([st,c],i)=>{const cs=list.filter(L=>(L.status||'New')===st).sort((a,b)=>(a.fu||'9')<(b.fu||'9')?-1:1);return`<div class="lcol" style="--sc:${c}"><div class="lcolh"><b>${h(st)}</b><span>${cs.length}</span></div>
+ ${cs.slice(0,40).map(L=>`<div class="lcard"><button class="lcardb" data-a="lopen" data-id="${h(L.id)}"><b>${h(L.name)}</b><span class="mut small">${flag(L.country)} ${h(leadCity(L))}</span>${L.fu?`<span class="small ${L.fu<=td?'due':''}">⏰ ${h(L.fu)}</span>`:''}</button>
+ <div class="lmv">${i>0?`<button data-a="lmove" data-id="${h(L.id)}" data-v="${i-1}" aria-label="Move back">◀</button>`:'<span></span>'}${i<LSTAT.length-1?`<button data-a="lmove" data-id="${h(L.id)}" data-v="${i+1}" aria-label="Move forward">▶</button>`:''}</div></div>`).join('')}${cs.length>40?`<p class="mut small">+${cs.length-40} more — use filters</p>`:''}</div>`}).join('')}</div>`}
+function leadActivity(){const ev=[];for(const L of LD.filtered())for(const e of L.log||[])ev.push([e,L]);ev.sort((a,b)=>a[0].d<b[0].d?1:-1);
+ const ic={note:'📝',status:'🔁',contact:'📞',msg:'💬',fu:'⏰',edit:'✏️',add:'➕'};
+ return ev.length?`<div class="lact">${ev.slice(0,120).map(([e,L])=>`<button class="lacti" data-a="lopen" data-id="${h(L.id)}"><span class="lai">${ic[e.k]||'•'}</span><span class="grow"><b>${h(L.name)}</b> <span class="mut small">${flag(L.country)} ${h(leadCity(L))}</span><br><span class="small">${h(e.t)}</span></span><span class="mut small">${h(ldt(e.d))}</span></button>`).join('')}</div>`:'<p class="empty">No activity yet. Notes, status changes and messages you send will appear here, newest first.</p>'}
+const LTPL=[['intro_en','Intro — English',"Assalamu alaikum, {company} team.\n{meEN} We buy iPhone and Samsung smartphones wholesale (new/sealed and A-grade).\nCould you please share your current price list, available models & storage, MOQ and shipping/delivery to Dubai?\nThank you!"],
+ ['intro_ru','Знакомство — Русский',"Ассаламу алейкум, {company}!\n{meRU} Мы закупаем оптом iPhone и Samsung (новые/запечатанные и A-grade).\nПришлите, пожалуйста, актуальный прайс, модели и память, минимальный заказ и доставку в Дубай.\nСпасибо!"],
+ ['price','Price request',"Hello {company},\nPlease quote your best wholesale price for:\n- iPhone 16 / 16 Pro / 16 Pro Max (128/256GB)\n- Samsung Galaxy S25 / S25 Ultra\nQuantity: ___ pcs. Specs/region, warranty and delivery time please.\nThanks{meSig}"],
+ ['follow','Follow-up',"Hello {company}, following up on my message from {last}. Do you have an updated price list this week? Thank you{meSig}"],
+ ['forward','Forward to my team',"Supplier: {company}\nAddress: {address}\nPhone/WhatsApp: {phones}\nEmail: {emails}\nBrands/products: {products}\nStatus: {status}\nMy notes: {notes}"]];
+function fillTpl(t,L){const me=(S.settings&&S.settings.name)||'';const last=(L.log||[]).find(e=>e.k==='msg'||e.k==='contact');
+ return t.replace(/\{meEN\}/g,me?`My name is ${me}, I'm based in Dubai.`:"I'm based in Dubai.").replace(/\{meRU\}/g,me?`Меня зовут ${me}, я из Дубая.`:'Я из Дубая.').replace(/\{company\}/g,L.name||'').replace(/\{meSig\}/g,me?', '+me:'').replace(/\{me\}/g,me).replace(/\{last\}/g,last?ldt(last.d).slice(0,10):L.last||'last week').replace(/\{address\}/g,fullAddr(L)).replace(/\{phones\}/g,[...(L.wa||[]),...(L.phones||[])].join(', ')||'—').replace(/\{emails\}/g,(L.emails||[]).join(', ')||'—').replace(/\{products\}/g,[L.brands,L.products].filter(Boolean).join(' · ')||'—').replace(/\{status\}/g,L.status||'New').replace(/\{notes\}/g,[(L.log||[]).filter(e=>e.k==='note').slice(0,3).map(e=>e.t).join(' | '),L.notes].filter(Boolean).join(' | ')||'—')}
+const ldt=d=>{const x=new Date(d);return isNaN(x)?'':x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')+' '+String(x.getHours()).padStart(2,'0')+':'+String(x.getMinutes()).padStart(2,'0')};
+const lday=n=>{const t=new Date();t.setDate(t.getDate()+n);return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0')};
+function fullAddr(L){return[L.addr,L.city&&!(L.addr||'').toLowerCase().includes(L.city.toLowerCase())?L.city:'',ctryName(L.country)].filter(Boolean).join(', ')}
+
+function leadsSidebar(){const all=LD.base(),bc=LD.byCountry(all),mx=bc.length?bc[0][1]:1;
+ if(LD.sel){const cs=LD.byCity(LD.sel),cm=cs.length?cs[0].n:1,tot=cs.reduce((a,c)=>a+c.n,0);
+  return`<button class="lback" data-a="lpick" data-v="${LD.sel}">← All countries</button><div class="lctry">${flag(LD.sel)}<b>${h(ctryName(LD.sel))}</b><span>${tot} leads · ${cs.length} ${LD.sel==='HK'?'districts':'cities'}</span></div>
+  <div class="lch"><span>${LD.sel==='HK'?'DISTRICTS':'CITIES'}</span><span>LEADS</span></div>${cs.map(c=>`<button class="lcr ${LD.city===c.name?'on':''}" data-a="lcity" data-v="${h(c.name)}"><span class="lcn"><span>📍 ${h(c.name)}</span><b>${c.n}</b></span><i style="--w:${(c.n/cm*100).toFixed(1)}%"></i></button>`).join('')}
+  <div class="lch" style="margin-top:10px"><span>WHAT THEY SELL</span><span></span></div>${leadMix(LD.city?cs.find(c=>c.name===LD.city)?.ls||[]:cs.flatMap(c=>c.ls))}`}
  return`<div class="lch"><span>COUNTRIES</span><span>LEADS</span></div>${bc.map(([k,n])=>`<button class="lcr ${LD.sel===k?'on':''}" data-a="lpick" data-v="${k}"><span class="lcn">${flag(k)}<span>${h(ctryName(k))}</span><b>${n}</b></span><i style="--w:${(n/mx*100).toFixed(1)}%"></i></button>`).join('')||'<p class="empty">No leads yet — import an Excel file.</p>'}`}
+function leadMix(ls){const n=ls.length||1,cnt=re=>ls.filter(L=>re.test([L.brands,L.products,L.models].join(' '))).length,
+  rows=[['Apple / iPhone',cnt(/apple|iphone/i),'#111827'],['Samsung',cnt(/samsung|galaxy/i),'#1d4ed8'],['Xiaomi / Redmi',cnt(/xiaomi|redmi|poco/i),'#f97316'],['Laptops / PCs',cnt(/laptop|computer|pc\b|macbook/i),'#0ea5a4'],['Accessories',cnt(/accessor|charger|case|cable/i),'#8b5cf6'],['WhatsApp contact',ls.filter(L=>(L.wa||[]).length).length,'#10b981'],['Email',ls.filter(L=>(L.emails||[]).length).length,'#64748b'],['Has prices',ls.filter(L=>(L.prices||[]).length).length,'#d97706']];
+ return rows.filter(r=>r[1]).map(([l,v,c])=>`<div class="lmix"><span>${l}</span><b>${v}</b><i style="--w:${(v/n*100).toFixed(1)}%;--c:${c}"></i></div>`).join('')}
 function leadRows(){const list=LD.filtered(),lim=ui.llim||60;
- return`<div class="lrh"><b>${list.length}</b> ${LD.sel?'in '+h(ctryName(LD.sel)):'leads'}${LD.sel?` <button class="chip on" data-a="lpick" data-v="${LD.sel}">${flag(LD.sel)} ${h(ctryName(LD.sel))} ×</button>`:''}</div>
- <div class="ltable">${list.slice(0,lim).map(L=>`<button class="lrow" data-a="lopen" data-id="${h(L.id)}"><span class="lnm"><b>${h(L.name)}</b><span class="mut small">${flag(L.country)} ${h(L.city||ctryName(L.country))}${L.sid?' · '+h(L.sid):''}</span></span>
+ return`<div class="lrh"><b>${list.length}</b> ${LD.city?'in '+h(LD.city):LD.sel?'in '+h(ctryName(LD.sel)):'leads'}${LD.sel?` <button class="chip on" data-a="lpick" data-v="${LD.sel}">${flag(LD.sel)} ${h(ctryName(LD.sel))} ×</button>`:''}${LD.city?` <button class="chip on" data-a="lcity" data-v="${h(LD.city)}">📍 ${h(LD.city)} ×</button>`:''}</div>
+ <div class="ltable">${list.slice(0,lim).map(L=>`<button class="lrow" data-a="lopen" data-id="${h(L.id)}"><span class="lnm"><b>${h(L.name)}</b><span class="mut small">${flag(L.country)} ${h(leadCity(L))}${L.sid?' · '+h(L.sid):''}</span></span>
  <span class="lfo small">${h(L.brands||'')}${L.brands&&L.products?' · ':''}<span class="mut">${h((L.products||L.type||'').slice(0,70))}</span></span>
  <span class="lct small">${(L.wa||[]).length?'<span class="tag t">WhatsApp</span>':''}${(L.phones||[]).length?'<span class="tag">📞</span>':''}${(L.emails||[]).length?'<span class="tag">✉</span>':''}${(L.prices||[]).length?'<span class="tag a">prices</span>':''}</span>
  <span class="lst" style="--sc:${statColor(L.status)}">${h(L.status||'New')}</span></button>`).join('')||'<p class="empty">No leads match.</p>'}</div>
  ${list.length>lim?`<button class="btn ghost" style="margin-top:10px;width:100%" data-a="lmore">Show more (${list.length-lim} left)</button>`:''}`}
-function paintLeads(){const s=$('#lside');if(s)s.innerHTML=leadsSidebar();const r=$('#lrows');if(r)r.innerHTML=leadRows();const st=$('#lstats');if(st)st.innerHTML=leadStats()}
-function leadStats(){const all=LD.items(),list=LD.sel?all.filter(L=>L.country===LD.sel):all;return`<div class="ls on"><b>${list.length}</b><span>${LD.sel?h(ctryName(LD.sel)):'Leads'}</span></div><div class="ls"><b>${LD.byCountry(all).length}</b><span>Countries</span></div><div class="ls"><b>${list.filter(L=>(L.status||'New')==='New').length}</b><span>New</span></div><div class="ls"><b>${list.filter(L=>L.status==='Supplier ✓').length}</b><span>Suppliers ✓</span></div>`}
+function leadLive(){const fb=$('#lfbar');if(fb){const a=document.activeElement&&document.activeElement.id==='lq';fb.innerHTML=leadFilterBar();bindLq();if(a){const q=$('#lq');q.focus();q.setSelectionRange(q.value.length,q.value.length)}}paintLeads();LD.draw()}
+function bindLq(){const lq=$('#lq');if(lq&&!lq.dataset.b){lq.dataset.b=1;let t=null;lq.addEventListener('input',()=>{ui.lf=Object.assign(ui.lf||{},{q:lq.value});ui.llim=60;clearTimeout(t);t=setTimeout(()=>{paintLeads();LD.draw()},200)})}}
+function paintLeads(){const s=$('#lside');if(s)s.innerHTML=leadsSidebar();const r=$('#lrows');if(r)r.innerHTML=leadBody();const st=$('#lstats');if(st)st.innerHTML=leadStats()}
+function leadStats(){const all=LD.base(),list=all.filter(L=>(!LD.sel||L.country===LD.sel)&&(!LD.city||leadCity(L)===LD.city));return`<div class="ls on"><b>${list.length}</b><span>${LD.city?h(LD.city):LD.sel?h(ctryName(LD.sel)):'Leads'}</span></div><div class="ls"><b>${LD.sel?LD.byCity(LD.sel).length:LD.byCountry(all).length}</b><span>${LD.sel?(LD.sel==='HK'?'Districts':'Cities'):'Countries'}</span></div><div class="ls"><b>${list.filter(L=>(L.status||'New')==='New').length}</b><span>New</span></div><div class="ls"><b>${list.filter(L=>L.status==='Supplier ✓').length}</b><span>Suppliers ✓</span></div>`}
 function leadsView(){LD.seed();const f=ui.lf||{};
  return`<div class="lmapcard card"><div class="lhead"><div><h3 style="margin:0">Supplier map</h3><div class="mut small">Electronics wholesalers · iPhone · Samsung</div></div><div class="lstats" id="lstats">${leadStats()}</div></div>
- <div class="lbody"><div class="lmapbox" id="lmap"><div class="lcanvas"></div><button class="lhide" data-a="lhide">${LD.hide?'👁 Show leads':'🙈 Hide leads'}</button><div class="lhint">Click a country to see its leads · double-click to zoom in</div>
+ <div class="lbody"><div class="lmapbox" id="lmap"><div class="lcanvas"></div><button class="lhide" data-a="lhide">${LD.hide?'👁 Show leads':'🙈 Hide leads'}</button><div class="lhint">Click a country → its cities → each lead</div>
  <div class="lzoom"><button data-a="lz" data-v="in" aria-label="Zoom in">+</button><button data-a="lz" data-v="out" aria-label="Zoom out">−</button><button data-a="lz" data-v="home" aria-label="Show the whole world">⌂</button></div></div>
  <aside class="lside" id="lside">${leadsSidebar()}</aside></div></div>
- <div class="card" style="margin-top:16px"><div class="lfilters"><input id="lq" type="search" placeholder="Search name, phone, email, model, city…" value="${h(f.q||'')}" class="grow">
- <div class="chips">${['','Apple','Samsung','Other'].map(b=>`<button class="chip ${(f.brand||'')===b?'on':''}" data-a="lf" data-k="brand" data-v="${b}">${b||'All brands'}</button>`).join('')}</div>
- <select data-c="lstatus" aria-label="Status filter" style="width:auto"><option value="">All statuses</option>${opt(LSTAT.map(x=>x[0]),f.status||'')}</select>
- <span class="row" style="gap:6px"><span class="btn sm ghost filebtn">⬆ Import Excel / CSV<input type="file" accept=".xlsx,.xls,.csv" data-c="limport" multiple aria-label="Import leads"></span><button class="btn sm ghost" data-a="ladd">+ Add lead</button><button class="btn sm ghost" data-a="lexport">⬇ Export</button></span></div>
- <div id="lrows" style="margin-top:12px">${leadRows()}</div></div>`}
+ <div class="card" style="margin-top:16px"><div id="lfbar">${leadFilterBar()}</div>${leadTabs()}<div id="lrows" style="margin-top:12px">${leadBody()}</div></div>`}
 function openLead(id){const L=LD.items().find(x=>x.id===id);if(!L)return;const wa=n=>'https://wa.me/'+String(n).replace(/[^\d]/g,''),tel=n=>'tel:'+String(n).replace(/[^\d+]/g,'');
  const row=(l,v)=>v?`<div class="ldr"><span>${l}</span><div>${v}</div></div>`:'';const link=(u,t)=>httpsOnly(u)||/^http:/.test(u||'')?`<a href="${h(u)}" target="_blank" rel="noopener">${h(t||u.replace(/^https?:\/\/(www\.)?/,'').slice(0,40))}</a>`:h(u||'');
- const d=qSheet(L.name,`<div class="ldhead">${flag(L.country)}<span>${h(L.city||'')}${L.city?', ':''}${h(ctryName(L.country))}${L.sid?' · '+h(L.sid):''}</span><select data-c="lstat" data-id="${h(L.id)}" style="width:auto;margin-left:auto;border-color:${statColor(L.status)}">${opt(LSTAT.map(x=>x[0]),L.status||'New')}</select></div>
+ const d=qSheet(L.name,`<div class="laddr"><span>📍 ${h(fullAddr(L))}</span><button class="chip" data-a="lcopy" data-v="${h(L.name+'\n'+fullAddr(L))}">Copy name + address</button></div><div class="ldhead">${flag(L.country)}<span>${h(leadCity(L))}, ${h(ctryName(L.country))}${L.sid?' · '+h(L.sid):''}</span><select data-c="lstat" data-id="${h(L.id)}" style="width:auto;margin-left:auto;border-color:${statColor(L.status)}">${opt(LSTAT.map(x=>x[0]),L.status||'New')}</select></div>
  <div class="lacts">${(L.wa||[]).map(n=>`<a class="btn sm" href="${wa(n)}" target="_blank" rel="noopener">💬 WhatsApp ${h(n)}</a>`).join('')}${(L.phones||[]).map(n=>`<a class="btn sm ghost" href="${tel(n)}">📞 ${h(n)}</a>`).join('')}${(L.emails||[]).map(e=>`<a class="btn sm ghost" href="mailto:${h(e)}">✉ ${h(e)}</a>`).join('')}${L.web?`<a class="btn sm ghost" href="${h(/^https?:/.test(L.web)?L.web:'https://'+L.web)}" target="_blank" rel="noopener">🌐 Website</a>`:''}${L.gmap?`<a class="btn sm ghost" href="${h(L.gmap)}" target="_blank" rel="noopener">📍 Map</a>`:''}</div>
  <div class="ldet">${row('Type',h(L.type))}${row('Brands',h(L.brands))}${row('Products',h(L.products))}${row('Models',h(L.models))}${row('Stock',h([L.stock,L.grade].filter(Boolean).join(' · ')))}${row('Stock notes',h(L.stocknote))}${row('Price / MOQ',h(L.price))}${row('Shipping',h(L.ship))}
  ${row('Contacts',h(L.contacts))}${row('Hours',h(L.hours))}${row('Address',h(L.addr))}${row('Pickup',h(L.pickup&&L.pickup!==L.addr?L.pickup:''))}${row('Telegram',h(L.tg))}${row('Instagram',L.ig?link(L.ig.startsWith('@')?'https://instagram.com/'+L.ig.slice(1).split(/[;, ]/)[0]:L.ig,L.ig):'')}${row('LinkedIn',L.li?link(L.li,'LinkedIn'):'')}${row('Priority',h(L.prio))}${row('Research',h(L.outreach))}${row('Last contacted',h(L.last))}${row('Source',h(L.src))}</div>
  ${(L.prices||[]).length?`<h3 style="margin-top:14px">Published prices</h3><div class="scroll"><table><thead><tr><th>Model</th><th>Storage</th><th>Variant</th><th class="n">Price</th><th>Date</th></tr></thead><tbody>${L.prices.map(p=>`<tr><td>${h(p.model)}</td><td>${h(p.storage)}</td><td class="small">${h(p.variant)}</td><td class="n"><b>${h(p.cur)} ${h(p.price)}</b></td><td class="small mut">${h(p.date)}</td></tr>`).join('')}</tbody></table></div>`:''}
- <form class="f" data-f="lnote" data-id="${h(L.id)}" style="margin-top:14px"><label class="w">My notes<textarea name="t" maxlength="4000" style="min-height:70px">${h(L.notes||'')}</textarea></label><button class="btn sm">Save notes</button></form>
+ <div class="lsec"><h3>⏰ Follow-up</h3><div class="row"><input type="date" data-c="lfu" data-id="${h(L.id)}" value="${h(L.fu||'')}" style="width:auto" aria-label="Follow-up date">${[1,3,7].map(n=>`<button class="chip" data-a="lfuq" data-id="${h(L.id)}" data-v="${n}">+${n}d</button>`).join('')}${L.fu?`<button class="chip" data-a="lfuq" data-id="${h(L.id)}" data-v="0">Clear</button>`:''}</div></div>
+ <div class="lsec"><h3>💬 Send a message</h3><div class="row" style="gap:6px;flex-wrap:wrap">${LTPL.map(t=>`<button class="chip ${(ui.ltpl||'intro_en')===t[0]?'on':''}" data-a="ltpl" data-id="${h(L.id)}" data-v="${t[0]}">${h(t[1])}</button>`).join('')}</div>
+ <textarea id="lmsg" style="min-height:110px;margin-top:8px">${h(fillTpl((LTPL.find(t=>t[0]===(ui.ltpl||'intro_en'))||LTPL[0])[2],L))}</textarea>
+ <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap">${(L.wa||[]).length?(L.wa).map(n=>`<button class="btn sm" data-a="lsend" data-id="${h(L.id)}" data-k="wa" data-v="${h(n)}">💬 WhatsApp ${h(n)}</button>`).join(''):''}${(L.emails||[]).length?`<button class="btn sm ghost" data-a="lsend" data-id="${h(L.id)}" data-k="mail" data-v="${h(L.emails[0])}">✉ Email</button>`:''}<button class="btn sm ghost" data-a="lsend" data-id="${h(L.id)}" data-k="wa" data-v="">➡ Send to my team (WhatsApp)</button><button class="btn sm ghost" data-a="lsend" data-id="${h(L.id)}" data-k="share" data-v="">↗ Share / copy</button></div></div>
+ <div class="lsec"><h3>📝 Notes & history</h3><form class="f" data-f="lnote" data-id="${h(L.id)}"><label class="w"><textarea name="t" maxlength="2000" placeholder="What did they say? Prices, models, payment terms, next step…" style="min-height:64px"></textarea></label><button class="btn sm">Add note</button></form>
+ <div class="ltl">${(L.log||[]).map(e=>`<div class="ltli k-${h(e.k)}"><span class="mut small">${h(ldt(e.d))}</span><div>${h(e.t)}</div>${e.k==='note'?`<button class="x" data-a="lnotedel" data-id="${h(L.id)}" data-v="${h(e.id)}" aria-label="Delete note">×</button>`:''}</div>`).join('')}${L.notes?`<div class="ltli"><span class="mut small">Imported note</span><div>${h(L.notes)}</div></div>`:''}${!(L.log||[]).length&&!L.notes?'<p class="mut small">No notes yet.</p>':''}</div></div>
  <div class="row" style="margin-top:12px"><button class="btn sm" data-a="lcontacted" data-id="${h(L.id)}">✓ Contacted today</button><button class="btn sm ghost" data-a="ledit" data-id="${h(L.id)}">Edit</button><button class="btn sm ghost" data-a="lfocus" data-v="${h(L.country)}">Show on map</button><span class="grow"></span><button class="btn sm ghost" data-a="ldel" data-id="${h(L.id)}">Delete</button></div>`);d.classList.add('ldrawer')}
 function leadForm(L){L=L||{};qSheet(L.id?'Edit lead':'Add a lead',`<form class="f" data-f="lsave" data-id="${h(L.id||'')}"><label class="w">Company name<input name="name" required maxlength="140" value="${h(L.name||'')}"></label>
  <label>Country<select name="country">${opt([['??','Unknown'],...Object.values(CTRY).sort((a,b)=>a.name<b.name?-1:1).map(c=>[c.iso,c.name])],L.country||(LD.sel||'??'))}</select></label><label>City<input name="city" value="${h(L.city||'')}"></label>
@@ -1111,7 +1163,7 @@ function render(){const v=V[ui.view]?ui.view:'home';ui.view=v;applyTheme();if(!$
  const y=scrollY;$('#main').innerHTML=gateOn(v)?gateView(v):V[v]();scrollTo(0,y);
  const q=$('#q');if(q)q.addEventListener('input',()=>{ui.q=q.value;$('#nl').innerHTML=notesList()});
  const mq=$('#mfq');if(mq)mq.addEventListener('input',()=>{ui.mf=Object.assign(ui.mf||{type:'all',cat:'',q:'',sort:'new'},{q:mq.value});const pos=mq.selectionStart;render();const n2=$('#mfq');if(n2){n2.focus();n2.setSelectionRange(pos,pos)}});
- if(v==='work'&&!gateOn(v)&&ui.wt==='leads'){LD.initMap();const lq=$('#lq');if(lq)lq.addEventListener('input',()=>{ui.lf=Object.assign(ui.lf||{},{q:lq.value});ui.llim=60;const r=$('#lrows');if(r)r.innerHTML=leadRows()})}else if(LD.map&&!$('#lmap')){try{LD.map.remove()}catch(e){}LD.map=null;LD.ready=false}
+ if(v==='work'&&!gateOn(v)&&ui.wt==='leads'){LD.initMap();bindLq()}else if(LD.map&&!$('#lmap')){try{LD.cam={center:LD.map.getCenter(),zoom:LD.map.getZoom()};LD.map.remove()}catch(e){}LD.map=null;LD.ready=false;LD.mk=[]}
  if(v==='quran'&&!gateOn(v)&&(ui.qtab||'read')==='read'){fillMushaf();quranSwipe()}
  if(v==='quran'&&!gateOn(v)){Q.tick();const sk=$('#qseek');sk&&sk.addEventListener('input',()=>{Q.audio.currentTime=+sk.value});const qq=$('#qq');qq&&qq.addEventListener('input',()=>{ui.qq=qq.value;const y=scrollY;const pos=qq.selectionStart;render();const n2=$('#qq');n2.focus();n2.setSelectionRange(pos,pos);scrollTo(0,y)})}
  Q.mini()}
@@ -1129,12 +1181,24 @@ const A={
  go(d){location.hash='#'+d.v},
  menu(){openSheet()},
  lpick(d){LD.pick(d.v);if(LD.sel)LD.focus(LD.sel);else if(LD.map)LD.map.flyTo({center:[62,30],zoom:innerWidth<700?1:1.7})},
- lopen(d){openLead(d.id)},lmore(){ui.llim=(ui.llim||60)+100;const r=$('#lrows');if(r)r.innerHTML=leadRows()},
- lf(d){ui.lf=Object.assign(ui.lf||{},{[d.k]:d.v});ui.llim=60;render()},
+ lopen(d){openLead(d.id)},
+ lview(d){ui.lv=d.v;document.querySelectorAll('.lvt button[data-a=lview]').forEach(b=>b.classList.toggle('on',b.dataset.v===d.v));const r=$('#lrows');if(r)r.innerHTML=leadBody()},
+ lfclear(){ui.lf={};ui.llim=60;leadLive()},
+ lmove(d){const L=LD.items().find(x=>x.id===d.id);if(!L)return;const st=LSTAT[+d.v][0];touch(L,'status',(L.status||'New')+' → '+st);L.status=st;if(st!=='New'&&!L.last)L.last=today();save('leads');leadLive()},
+ lfuq(d){const L=LD.items().find(x=>x.id===d.id);if(!L)return;const n=+d.v;if(n){L.fu=lday(n);touch(L,'fu','Follow-up set for '+L.fu)}else{delete L.fu}save('leads');openLead(L.id);leadLive()},
+ ltpl(d){ui.ltpl=d.v;const L=LD.items().find(x=>x.id===d.id);const ta=$('#lmsg');if(L&&ta)ta.value=fillTpl(LTPL.find(t=>t[0]===d.v)[2],L);document.querySelectorAll('.lsec .chip[data-a=ltpl]').forEach(b=>b.classList.toggle('on',b.dataset.v===d.v))},
+ async lsend(d){const L=LD.items().find(x=>x.id===d.id);const txt=($('#lmsg')||{}).value||'';if(!L)return;const tn=(LTPL.find(t=>t[0]===(ui.ltpl||'intro_en'))||LTPL[0])[1];
+  if(d.k==='wa')window.open('https://wa.me/'+String(d.v).replace(/[^\d]/g,'')+'?text='+encodeURIComponent(txt),'_blank','noopener');
+  else if(d.k==='mail')location.href='mailto:'+d.v+'?subject='+encodeURIComponent('Wholesale enquiry — iPhone / Samsung')+'&body='+encodeURIComponent(txt);
+  else{try{if(navigator.share)await navigator.share({title:L.name,text:txt});else{await navigator.clipboard.writeText(txt);toast('Copied')}}catch(e){}}
+  if(d.v&&d.k!=='share'){L.last=today();if((L.status||'New')==='New'){touch(L,'status','New → Contacted');L.status='Contacted'}}touch(L,'msg',(d.v?'Sent ':'Shared ')+tn+(d.v?' to '+d.v:''));save('leads');leadLive()},
+ async lcopy(d){try{await navigator.clipboard.writeText(d.v);toast('Copied')}catch(e){toast(d.v)}},
+ lnotedel(d){const L=LD.items().find(x=>x.id===d.id);if(!L)return;L.log=(L.log||[]).filter(e=>e.id!==d.v);save('leads');openLead(L.id)},lcity(d){LD.pickCity(LD.sel,d.v,true)},lmore(){ui.llim=(ui.llim||60)+100;const r=$('#lrows');if(r)r.innerHTML=leadRows()},
+ lf(d){ui.lf=Object.assign(ui.lf||{},{[d.k]:d.v});ui.llim=60;leadLive()},
  lhide(d,b){LD.hide=!LD.hide;LD.applyHide();b.textContent=LD.hide?'👁 Show leads':'🙈 Hide leads'},
- lz(d){const m=LD.map;if(!m)return;if(d.v==='in')m.zoomIn();else if(d.v==='out')m.zoomOut();else{LD.sel='';paintLeads();m.flyTo({center:[62,30],zoom:innerWidth<700?1:1.7})}},
+ lz(d){const m=LD.map;if(!m)return;if(d.v==='in')m.zoomIn();else if(d.v==='out')m.zoomOut();else{LD.sel='';LD.city='';paintLeads();LD.draw();m.flyTo({center:[62,30],zoom:innerWidth<700?1:1.7})}},
  lfocus(d){closeSheet();LD.sel=d.v;paintLeads();LD.focus(d.v);$('#lmap')?.scrollIntoView({behavior:'smooth'})},
- lcontacted(d){const L=LD.items().find(x=>x.id===d.id);if(L){L.last=today();if((L.status||'New')==='New')L.status='Contacted';save('leads');openLead(d.id);toast('Marked contacted')}},
+ lcontacted(d){const L=LD.items().find(x=>x.id===d.id);if(L){L.last=today();touch(L,'contact','Contacted');if((L.status||'New')==='New'){touch(L,'status','New → Contacted');L.status='Contacted'}leadLive();save('leads');openLead(d.id);toast('Marked contacted')}},
  ledit(d){leadForm(LD.items().find(x=>x.id===d.id))},ladd(){leadForm(null)},
  ldel(d){closeSheet();del('leads',()=>S.leads.items=S.leads.items.filter(x=>x.id!==d.id),'Lead');LD.refresh()},
  lexport(){const list=LD.filtered(),cols=['sid','name','country','city','addr','type','brands','products','models','wa','phones','emails','web','contacts','price','status','prio','last','notes'];const esc=v=>'"'+String(Array.isArray(v)?v.join(' / '):v??'').replace(/"/g,'""')+'"';
@@ -1264,10 +1328,10 @@ const F={
  ximport(v){XI.run(v)},
  vision(v,f){const vv=S.goals.vision=S.goals.vision||{y1:[],y3:[],y5:[]};(vv[f.dataset.k]=vv[f.dataset.k]||[]).push({id:uid(),t:v.t.trim(),area:v.area||''});save('goals')},
  calTask(v,f){S.tasks.items.push({id:uid(),title:v.title.trim(),slot:hrSlot(),repeat:'once',date:f.dataset.d,time:v.time||'',done:{}});save('tasks');toast('Added to '+fdate(f.dataset.d))},
- lnote(v,f){const L=LD.items().find(x=>x.id===f.dataset.id);if(L){L.notes=v.t;save('leads');toast('Notes saved')}},
+ lnote(v,f){const L=LD.items().find(x=>x.id===f.dataset.id);if(L&&v.t.trim()){touch(L,'note',v.t.trim());save('leads');openLead(L.id);leadLive();toast('Note added')}},
  lsave(v,f){const sp=x=>String(x||'').split(',').map(s=>s.trim()).filter(Boolean),id=f.dataset.id;let L=id&&LD.items().find(x=>x.id===id);if(!L){L={id:'L-'+uid(),added:today(),src:'Added by me'};S.leads.items.push(L)}
   Object.assign(L,{name:v.name.trim(),country:v.country,city:v.city.trim(),addr:v.addr.trim(),type:v.type.trim(),brands:v.brands.trim(),products:v.products.trim(),wa:sp(v.wa),phones:sp(v.phones),emails:sp(v.emails),web:v.web.trim(),contacts:v.contacts.trim(),price:v.price.trim(),status:v.status,prio:v.prio,notes:v.notes});
-  S.leads.seeded=true;closeSheet();save('leads');LD.refresh();toast('Lead saved')},
+  touch(L,id?'edit':'add',id?'Details edited':'Lead added');S.leads.seeded=true;closeSheet();save('leads');leadLive();toast('Lead saved')},
  intent(v){S.daily.intention[today()]=v.v.trim();save('daily');toast('Intention saved')},
  task(v){S.tasks.items.push({id:uid(),title:v.title.trim(),slot:v.slot,repeat:v.repeat,date:v.date||today(),time:v.time||'',done:{}});save('tasks');toast('Task added')},
  dhikr(v){const id=uid();S.daily.dhikr.items.push({id,name:v.name.trim(),ar:(v.ar||'').trim(),target:Math.max(1,num(v.target))});ui.dk=id;save('daily')},
@@ -1301,8 +1365,9 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b
 document.addEventListener('submit',e=>{const f=e.target.closest('form[data-f]');if(!f)return;e.preventDefault();const fn=F[f.dataset.f];if(fn){fn(Object.fromEntries(new FormData(f)),f);if(f.dataset.close)closeSheet()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset.c==='bstatus'){const b=S.books.items.find(b=>b.id===el.dataset.id);if(b){b.status=el.value;if(el.value==='done'&&!b.finished)b.finished=today();save('books')}}
  if(el.dataset.c==='ximport'&&el.files[0]){XI.read(el.files[0])}
- if(el.dataset.c==='lstatus'){ui.lf=Object.assign(ui.lf||{},{status:el.value});ui.llim=60;paintLeads()}
- if(el.dataset.c==='lstat'){const L=LD.items().find(x=>x.id===el.dataset.id);if(L){L.status=el.value;if(el.value!=='New'&&!L.last)L.last=today();el.style.borderColor=statColor(el.value);save('leads');LD.refresh()}}
+ if(el.dataset.c==='lstatus'){ui.lf=Object.assign(ui.lf||{},{status:el.value});ui.llim=60;leadLive()}
+ if(el.dataset.c==='lfu'){const L=LD.items().find(x=>x.id===el.dataset.id);if(L){if(el.value){L.fu=el.value;touch(L,'fu','Follow-up set for '+L.fu)}else delete L.fu;save('leads');leadLive()}}
+ if(el.dataset.c==='lstat'){const L=LD.items().find(x=>x.id===el.dataset.id);if(L){touch(L,'status',(L.status||'New')+' → '+el.value);L.status=el.value;if(el.value!=='New'&&!L.last)L.last=today();el.style.borderColor=statColor(el.value);save('leads');LD.refresh()}}
  if(el.dataset.c==='limport'&&el.files.length){importLeads([...el.files]).catch(e=>toast('Import failed: '+e.message))}
  if(el.dataset.c==='qrec'){st().qrec=num(el.value);save('settings');if(QA.on){const k=ui.qplayK;QA.stop();QA.startAt(k)}}
  if(el.dataset.c==='qrep'){st().qrep=num(el.value);QA.rep=num(el.value);QA.left=QA.rep;U.settings=Date.now();cache()}
