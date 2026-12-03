@@ -1,0 +1,502 @@
+'use strict';
+{
+/* =========================================================
+   Nur — personal daybook. Offline-first:
+   1) IndexedDB on each device  2) encrypted Supabase sync  3) backup files
+   ========================================================= */
+const $=s=>document.querySelector(s);
+const h=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const pad=n=>String(n).padStart(2,'0');
+const dkey=(d=new Date())=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const parseD=s=>{const[y,m,d]=String(s).split('-').map(Number);return new Date(y,(m||1)-1,d||1)};
+const addDays=(s,n)=>{const d=parseD(s);d.setDate(d.getDate()+n);return dkey(d)};
+const today=()=>dkey();
+const num=v=>{const n=parseFloat(v);return isFinite(n)?n:0};
+const pct=(a,b)=>b>0?Math.max(0,Math.min(100,a/b*100)):0;
+const fdate=s=>parseD(s).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+const httpsOnly=u=>/^https:\/\//i.test(u||'')?u:'';
+const clone=o=>JSON.parse(JSON.stringify(o));
+const C=window.NUR||{ayat:[],hadith:[],names:[],adhkar:[]};
+
+const SECS=['settings','tasks','daily','money','goals','books','videos','notes'];
+const CATS=['Food','Groceries','Transport','Rent & bills','Family','Sadaqah & charity','Health','Education','Shopping','Phone & internet','Travel','Other'];
+const CURS=['USD','AED','TJS'];
+const PRAY=[['fajr','Fajr','الفجر'],['dhuhr','Dhuhr','الظهر'],['asr','Asr','العصر'],['maghrib','Maghrib','المغرب'],['isha','Isha','العشاء']];
+const IVL=[1,2,4,7,15,30,60];
+const DEF={
+ settings:{name:'',pin:'',theme:'auto',city:{name:'Dubai',lat:25.2048,lng:55.2708,tz:4,fajr:18.2,isha:18.2},base:'USD',rates:{USD:1,AED:3.6725,TJS:10.9},incomeTarget:0,budget:0,catBudgets:{},sadaqahPct:2.5,sources:['Offline job','Online work'],readTarget:12,quranTarget:2},
+ tasks:{items:[]},
+ daily:{prayers:{},dhikr:{items:[{id:'istighfar',name:'Astaghfirullah',ar:'أَسْتَغْفِرُ اللَّهَ',target:100},{id:'subhan',name:'SubhanAllah',ar:'سُبْحَانَ اللَّهِ',target:33},{id:'hamd',name:'Alhamdulillah',ar:'الْحَمْدُ لِلَّهِ',target:33},{id:'takbir',name:'Allahu Akbar',ar:'اللَّهُ أَكْبَرُ',target:34}],log:{}},quran:{},intention:{},adhkar:{}},
+ money:{tx:[],debts:[],savings:[]},
+ goals:{items:[]},books:{items:[]},videos:{items:[]},notes:{items:[]}
+};
+let S={},U={};
+for(const k of SECS){S[k]=clone(DEF[k]);U[k]=0}
+const ui={view:'home',month:today().slice(0,7),dk:'istighfar',ak:'',gh:'all',q:'',tag:'',ns:'all'};
+
+/* ---------------- device storage (IndexedDB, falls back to localStorage) ---------------- */
+const idb=(()=>{let p;
+ const open=()=>p||(p=new Promise((res,rej)=>{try{const r=indexedDB.open('nur',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}catch(e){rej(e)}}));
+ const run=async(mode,fn)=>{const db=await open();return new Promise((res,rej)=>{const t=db.transaction('kv',mode);const r=fn(t.objectStore('kv'));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error)})};
+ const ls=k=>'nur:'+k;
+ return{
+  async get(k){try{return await run('readonly',s=>s.get(k))}catch(e){try{return JSON.parse(localStorage.getItem(ls(k)))}catch(_){return undefined}}},
+  async set(k,v){try{await run('readwrite',s=>s.put(v,k))}catch(e){try{localStorage.setItem(ls(k),JSON.stringify(v))}catch(_){}}},
+  async del(k){try{await run('readwrite',s=>s.delete(k))}catch(e){try{localStorage.removeItem(ls(k))}catch(_){}}}
+ }})();
+function applyLoaded(o){if(!o||!o.S)return;for(const k of SECS)if(o.S[k])S[k]=Object.assign(clone(DEF[k]),o.S[k]);U=Object.assign(U,o.U||{})}
+let cacheT;const cache=()=>{clearTimeout(cacheT);cacheT=setTimeout(()=>idb.set('state',{S,U}),150)};
+
+let syncT,bkT;
+function save(...secs){const now=Date.now();for(const s of secs)U[s]=now;cache();
+ clearTimeout(syncT);syncT=setTimeout(()=>Sync.run(),1500);
+ clearTimeout(bkT);bkT=setTimeout(()=>Backup.auto(),4000);
+ render();Notify.plan()}
+
+/* ---------------- sync status ---------------- */
+let syncState={cls:'',text:'Saved on this device'};
+function setSync(cls,text){syncState={cls,text};const d=$('#sd'),t=$('#st');if(d)d.className='dot '+cls;if(t)t.textContent=text;document.querySelectorAll('.ms').forEach(e=>e.textContent=text);document.querySelectorAll('.msd').forEach(e=>e.className='dot msd '+cls)}
+
+/* ---------------- encryption (AES-GCM, key from passphrase via PBKDF2) ---------------- */
+const enc=new TextEncoder(),dec=new TextDecoder();
+const toB64=buf=>{const b=new Uint8Array(buf);let s='';for(let i=0;i<b.length;i+=0x8000)s+=String.fromCharCode.apply(null,b.subarray(i,i+0x8000));return btoa(s)};
+const fromB64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function deriveKey(pass,saltB64){const base=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']);
+ return crypto.subtle.deriveKey({name:'PBKDF2',salt:fromB64(saltB64),iterations:310000,hash:'SHA-256'},base,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function seal(key,text){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(text));const out=new Uint8Array(12+ct.byteLength);out.set(iv);out.set(new Uint8Array(ct),12);return toB64(out)}
+async function open_(key,b64){const b=fromB64(b64);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12));return dec.decode(pt)}
+
+/* ---------------- Supabase sync (REST, no library) ---------------- */
+const Sync={cfg:null,key:null,busy:false,last:0,
+ async load(){this.cfg=await idb.get('sync')||null;this.key=await idb.get('ckey')||null;this.status()},
+ ready(){return!!(this.cfg&&this.cfg.url&&this.cfg.anon&&this.cfg.refresh&&this.key)},
+ status(){if(!this.cfg||!this.cfg.url)setSync('','Saved on this device');else if(!this.cfg.refresh)setSync('bad','Sync: please sign in');else if(!this.key)setSync('bad','Sync: enter passphrase');else if(!navigator.onLine)setSync('busy','Offline — saved on this device');else setSync('ok',this.last?'Synced '+new Date(this.last).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):'Sync ready')},
+ base(){return this.cfg.url.replace(/\/+$/,'')},
+ async auth(path,body){const r=await fetch(this.base()+'/auth/v1/'+path,{method:'POST',headers:{apikey:this.cfg.anon,'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error_description||j.msg||j.message||('Sign-in failed ('+r.status+')'));return j},
+ async keep(j){this.cfg.access=j.access_token;this.cfg.refresh=j.refresh_token;this.cfg.exp=Date.now()+(num(j.expires_in)||3600)*1000;if(j.user){this.cfg.uid=j.user.id;this.cfg.email=j.user.email||this.cfg.email}await idb.set('sync',this.cfg)},
+ async token(){if(this.cfg.access&&this.cfg.exp>Date.now()+60000)return this.cfg.access;const j=await this.auth('token?grant_type=refresh_token',{refresh_token:this.cfg.refresh});await this.keep(j);return this.cfg.access},
+ async rest(q,opt={}){const t=await this.token();const r=await fetch(this.base()+'/rest/v1/'+q,{...opt,headers:{apikey:this.cfg.anon,Authorization:'Bearer '+t,'Content-Type':'application/json',...(opt.headers||{})}});if(!r.ok){const j=await r.json().catch(()=>({}));throw new Error(j.message||('Database error '+r.status))}return r.status===204?null:r.json().catch(()=>null)},
+ async connect(url,anon,email,pw,mode){this.cfg={url:url.trim(),anon:anon.trim(),email:email.trim()};
+  const j=mode==='up'?await this.auth('signup',{email:this.cfg.email,password:pw}):await this.auth('token?grant_type=password',{email:this.cfg.email,password:pw});
+  if(!j.access_token){await idb.set('sync',this.cfg);throw new Error('Account created. Check your email to confirm it, then press Sign in.')}
+  await this.keep(j);this.status()},
+ async setPass(pass){const rows=await this.rest('hub?select=payload&section=eq._meta');let meta=rows&&rows[0]?JSON.parse(rows[0].payload):null,key;
+  if(meta){key=await deriveKey(pass,meta.salt);try{if(await open_(key,meta.check)!=='nur-ok')throw 0}catch(e){throw new Error('Wrong passphrase for this account.')}}
+  else{const salt=toB64(crypto.getRandomValues(new Uint8Array(16)));key=await deriveKey(pass,salt);meta={salt,check:await seal(key,'nur-ok'),v:1};
+   await this.rest('hub?on_conflict=user_id,section',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify([{user_id:this.cfg.uid,section:'_meta',payload:JSON.stringify(meta),updated:Date.now()}])})}
+  this.key=key;await idb.set('ckey',key);this.status();await this.run(true)},
+ async signOut(){this.cfg=null;this.key=null;await idb.del('sync');await idb.del('ckey');this.status()},
+ async run(force){if(!this.ready()||this.busy||!navigator.onLine){this.status();return}this.busy=true;setSync('busy','Syncing…');let changed=false;
+  try{const rows=await this.rest('hub?select=section,payload,updated');const remote={};for(const r of rows||[])remote[r.section]=r;
+   const up=[];
+   for(const s of SECS){const r=remote[s],ru=r?num(r.updated):0;
+    if(r&&ru>U[s]){try{S[s]=Object.assign(clone(DEF[s]),JSON.parse(await open_(this.key,r.payload)));U[s]=ru;changed=true}catch(e){throw new Error('Could not unlock synced data — check the passphrase.')}}
+    else if(U[s]>ru){up.push({user_id:this.cfg.uid,section:s,payload:await seal(this.key,JSON.stringify(S[s])),updated:U[s]})}}
+   if(up.length)await this.rest('hub?on_conflict=user_id,section',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(up)});
+   this.last=Date.now();this.busy=false;this.status();
+   if(changed){cache();if(typing())pendingRender=true;else render();checkLock();Notify.plan()}
+  }catch(e){this.busy=false;setSync('bad',navigator.onLine?'Sync problem: '+e.message:'Offline — saved on this device')}}
+};
+addEventListener('online',()=>Sync.run());addEventListener('offline',()=>Sync.status());
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')Sync.run()});
+setInterval(()=>Sync.run(),90000);
+const SQL=`create table if not exists public.hub (
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  section text not null,
+  payload text not null,
+  updated bigint not null,
+  primary key (user_id, section)
+);
+alter table public.hub enable row level security;
+create policy "own rows only" on public.hub
+  for all using (auth.uid() = user_id) with check (auth.uid() = user_id);`;
+
+/* ---------------- backup files ---------------- */
+const Backup={handle:null,perm:'',
+ json(){return JSON.stringify({nur:1,at:new Date().toISOString(),S,U})},
+ name(){return'nur-backup-'+today()+'.json'},
+ async download(encrypted){let text=this.json(),name=this.name();
+  if(encrypted){if(!Sync.key)return toast('Set up the sync passphrase first');text=JSON.stringify({nur:1,enc:1,meta:Sync.cfg&&Sync.cfg.uid,data:await seal(Sync.key,text)});name=name.replace('.json','-locked.json')}
+  const file=new File([text],name,{type:'application/json'});
+  if(navigator.canShare&&/iPhone|iPad|Android/i.test(navigator.userAgent)&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:'Nur backup'});await this.mark();return}catch(e){if(e.name==='AbortError')return}}
+  const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=name;document.body.append(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},2000);await this.mark();toast('Backup saved: '+name)},
+ async mark(){await idb.set('lastBackup',Date.now());this.lastAt=Date.now()},
+ async restoreText(text){let o=JSON.parse(text);if(o.enc){if(!Sync.key)throw new Error('This backup is locked. Enter your sync passphrase first.');o=JSON.parse(await open_(Sync.key,o.data))}
+  if(!o||!o.S)throw new Error('Not a Nur backup');const prev={S:clone(S),U:{...U}};applyLoaded({S:o.S,U:{}});save(...SECS);toast('Backup restored',()=>{S=prev.S;save(...SECS)})},
+ supported(){return'showSaveFilePicker'in window},
+ async choose(){try{const hd=await showSaveFilePicker({suggestedName:'nur-auto-backup.json',types:[{description:'Nur backup',accept:{'application/json':['.json']}}]});this.handle=hd;await idb.set('bkh',hd);this.perm='granted';await this.auto(true);toast('Auto-backup file connected');render()}catch(e){if(e.name!=='AbortError')toast('Could not open that file')}},
+ async load(){this.lastAt=await idb.get('lastBackup')||0;this.autoAt=await idb.get('lastAuto')||0;if(!this.supported())return;this.handle=await idb.get('bkh')||null;if(this.handle){try{this.perm=await this.handle.queryPermission({mode:'readwrite'})}catch(e){this.perm=''}}},
+ async allow(){if(!this.handle)return;try{this.perm=await this.handle.requestPermission({mode:'readwrite'});if(this.perm==='granted'){await this.auto(true);toast('Auto-backup is on')}render()}catch(e){}},
+ async auto(){if(!this.handle||this.perm!=='granted')return;try{const w=await this.handle.createWritable();await w.write(this.json());await w.close();this.autoAt=Date.now();await idb.set('lastAuto',this.autoAt);await this.mark()}catch(e){this.perm='';}}
+};
+
+/* ---------------- notifications (while the app is open or recently opened) ---------------- */
+const Notify={timers:[],on:false,
+ async load(){this.on=!!(await idb.get('notify'))&&'Notification'in window&&Notification.permission==='granted'},
+ async enable(){if(!('Notification'in window))return toast('Notifications are not supported here');const p=await Notification.requestPermission();this.on=p==='granted';await idb.set('notify',this.on);toast(this.on?'Reminders on':'Notifications were blocked');this.plan();render()},
+ async off(){this.on=false;await idb.set('notify',false);this.plan();render()},
+ async show(title,body){try{const reg=await navigator.serviceWorker?.getRegistration();if(reg)return reg.showNotification(title,{body,icon:'icon-192.png',badge:'icon-192.png',tag:title});new Notification(title,{body})}catch(e){}},
+ plan(){clearTimeout(this.pt);this.pt=setTimeout(()=>this._plan(),500)},
+ _plan(){for(const t of this.timers)clearTimeout(t);this.timers=[];if(!this.on)return;
+  const now=Date.now(),at=(min,fn)=>{const d=new Date();d.setHours(0,0,0,0);const ms=d.getTime()+min*60000-now;if(ms>0&&ms<864e5)this.timers.push(setTimeout(fn,ms))};
+  const off=localOffset(),t=ptimes(cityNow());
+  for(const[k,l]of PRAY)if(!prayed()[k])at(t[k]+off,()=>this.show(l+' time','It is time for '+l+'. May Allah accept it.'));
+  at(t.fajr+off+30,()=>{if(!adhDone('m'))this.show('Morning adhkar','Begin your day with the remembrance of Allah.')});
+  at(t.asr+off+30,()=>{if(!adhDone('e'))this.show('Evening adhkar','A few minutes of evening adhkar.')});
+  for(const tk of todays())if(tk.time&&!isDone(tk,today())){const[H,M]=tk.time.split(':').map(Number);at(H*60+M,()=>this.show('Task: '+tk.title,'Scheduled for '+tk.time))}
+  at(20*60,()=>{const n=dlog().istighfar||0,it=S.daily.dhikr.items.find(i=>i.id==='istighfar');if(it&&n<it.target)this.show('Istighfar','You have '+n+' of '+it.target+' today. A few minutes before sleep?')});
+  at(24*60+1,()=>{render();this._plan()})}
+};
+const localOffset=()=>{const tz=num(st().city.tz)*60,dev=-new Date().getTimezoneOffset();return dev-tz};
+
+/* ---------------- install ---------------- */
+let installEvt=null;
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvt=e;if(ui.view==='setup'||ui.view==='home')render()});
+const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+if('serviceWorker'in navigator&&location.protocol!=='file:')addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
+
+/* ---------------- money ---------------- */
+const st=()=>S.settings;
+const rate=c=>num(st().rates[c])||1;
+const toBase=(a,c)=>num(a)/rate(c)*rate(st().base);
+const money=(v,c=st().base)=>{try{return new Intl.NumberFormat('en',{style:'currency',currency:c,maximumFractionDigits:v%1?2:0}).format(v)}catch(e){return c+' '+Math.round(v)}};
+function monthSum(m){const tx=S.money.tx.filter(t=>String(t.date).startsWith(m));let inc=0,exp=0,sad=0;const cat={},src={};
+ for(const t of tx){const v=toBase(t.amount,t.cur);if(t.type==='income'){inc+=v;src[t.cat]=(src[t.cat]||0)+v}else{exp+=v;cat[t.cat]=(cat[t.cat]||0)+v;if(t.cat==='Sadaqah & charity')sad+=v}}
+ return{tx,inc,exp,sad,cat,src}}
+
+/* ---------------- prayer times (calculated) ---------------- */
+const rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI,fixH=x=>((x%24)+24)%24,fixA=x=>((x%360)+360)%360;
+function julian(y,m,d){if(m<=2){y--;m+=12}const A=Math.floor(y/100),B=2-A+Math.floor(A/4);return Math.floor(365.25*(y+4716))+Math.floor(30.6001*(m+1))+d+B-1524.5}
+function sunPos(jd){const D=jd-2451545,g=rad(fixA(357.529+0.98560028*D)),q=fixA(280.459+0.98564736*D),L=rad(fixA(q+1.915*Math.sin(g)+0.020*Math.sin(2*g))),e=rad(23.439-0.00000036*D);
+ const RA=deg(Math.atan2(Math.cos(e)*Math.sin(L),Math.cos(L)))/15;let eqt=q/15-fixH(RA);if(eqt>12)eqt-=24;if(eqt<-12)eqt+=24;return{dec:Math.asin(Math.sin(e)*Math.sin(L)),eqt}}
+function cityNow(){return new Date(Date.now()+(num(st().city.tz)*60+new Date().getTimezoneOffset())*60000)}
+function ptimes(d){const c=st().city,lat=rad(num(c.lat)),jd=julian(d.getFullYear(),d.getMonth()+1,d.getDate())-num(c.lng)/360+0.5,{dec,eqt}=sunPos(jd);
+ const T=a=>deg(Math.acos(Math.max(-1,Math.min(1,(-Math.sin(rad(a))-Math.sin(dec)*Math.sin(lat))/(Math.cos(dec)*Math.cos(lat))))))/15;
+ const noon=12-eqt,adj=num(c.tz)-num(c.lng)/15,asrA=-deg(Math.atan(1/(1+Math.tan(Math.abs(lat-dec)))));
+ const m=x=>Math.round(fixH(x+adj)*60);
+ return{fajr:m(noon-T(num(c.fajr)||18)),sunrise:m(noon-T(0.833)),dhuhr:m(noon)+2,asr:m(noon+T(asrA)),maghrib:m(noon+T(0.833))+1,isha:m(noon+T(num(c.isha)||18))}}
+const hm=m=>{m=((m%1440)+1440)%1440;const H=Math.floor(m/60),M=m%60;return(H%12||12)+':'+pad(M)+' '+(H<12?'AM':'PM')};
+function nextPrayer(){const n=cityNow(),nm=n.getHours()*60+n.getMinutes(),t=ptimes(n);for(const[k,l,ar]of PRAY)if(t[k]>nm)return{k,l,ar,at:t[k],left:t[k]-nm,t,nm};
+ const tm=new Date(n);tm.setDate(tm.getDate()+1);const t2=ptimes(tm);return{k:'fajr',l:'Fajr',ar:'الفجر',at:t2.fajr,left:t2.fajr+1440-nm,t,nm}}
+const dur=m=>m>=60?Math.floor(m/60)+'h '+pad(m%60)+'m':m+'m';
+const hijri=d=>{try{return new Intl.DateTimeFormat('en-u-ca-islamic-umalqura',{day:'numeric',month:'long',year:'numeric'}).format(d)}catch(e){return''}};
+
+/* ---------------- tasks, dhikr, adhkar ---------------- */
+function dueOn(t,d){if(t.date&&d<t.date)return false;if(t.repeat==='daily')return true;
+ if(t.repeat==='weekdays'){const w=parseD(d).getDay();return w>0&&w<6}
+ if(t.repeat==='weekly')return parseD(d).getDay()===parseD(t.date).getDay();return t.date===d}
+const isDone=(t,d)=>!!(t.done&&t.done[t.repeat==='once'?t.date:d]);
+const overdue=()=>S.tasks.items.filter(t=>t.repeat==='once'&&t.date<today()&&!isDone(t));
+const todays=()=>S.tasks.items.filter(t=>dueOn(t,today()));
+const dlog=(d=today())=>S.daily.dhikr.log[d]||{};
+const prayed=(d=today())=>S.daily.prayers[d]||{};
+const pcount=d=>PRAY.filter(([k])=>prayed(d)[k]).length;
+function prayStreak(){let n=0,d=today();if(pcount(d)<5)d=addDays(d,-1);while(pcount(d)===5){n++;d=addDays(d,-1)}return n}
+function dhikrStreak(id){let n=0;const it=S.daily.dhikr.items.find(i=>i.id===id);if(!it)return 0;let d=today();if((dlog(d)[id]||0)<it.target)d=addDays(d,-1);while((dlog(d)[id]||0)>=it.target){n++;d=addDays(d,-1)}return n}
+const adhList=w=>C.adhkar.filter(a=>a.when==='both'||a.when===(w==='m'?'morning':'evening'));
+const adhLog=(w,d=today())=>((S.daily.adhkar||{})[d]||{})[w]||{};
+const adhDone=w=>adhList(w).every(a=>(adhLog(w)[a.id]||0)>=a.n);
+const adhProg=w=>{const l=adhList(w);return pct(l.filter(a=>(adhLog(w)[a.id]||0)>=a.n).length,l.length)};
+const adhNow=()=>{const n=cityNow(),nm=n.getHours()*60+n.getMinutes(),t=ptimes(n);return nm>=t.asr||nm<t.fajr?'e':'m'};
+const videosDue=()=>S.videos.items.filter(v=>v.next<=today()).sort((a,b)=>a.next<b.next?-1:1);
+const goalPct=g=>g.steps&&g.steps.length?pct(g.steps.filter(s=>s.done).length,g.steps.length):(g.done?100:0);
+const dayNo=()=>Math.floor(parseD(today()).getTime()/864e5+0.5);
+const pick=(arr,salt=0)=>arr.length?arr[(dayNo()+salt)%arr.length]:null;
+
+/* ---------------- view helpers ---------------- */
+const NAV=[['home','Home','الرئيسية'],['today','Today','اليوم'],['prayer','Prayer','الصلاة'],['dhikr','Adhkar','الأذكار'],['money','Money','المال'],['goals','Goals','الأهداف'],['reading','Reading','القراءة'],['videos','Videos','المراجعة'],['notes','Notes','المذكرات'],['setup','Settings','الإعدادات']];
+const opt=(arr,sel)=>arr.map(a=>{const[v,l]=Array.isArray(a)?a:[a,a];return`<option value="${h(v)}"${v===sel?' selected':''}>${h(l)}</option>`}).join('');
+const barH=(p,cls='')=>`<div class="bar ${cls}"><i style="width:${p.toFixed(1)}%"></i></div>`;
+const star=(cls='orn')=>`<svg class="${cls}" aria-hidden="true"><use href="#star"/></svg>`;
+const band=(ar,title,sub)=>`<div class="band">${star()}<div class="t"><span class="ar" lang="ar">${ar}</span><h1>${title}</h1>${sub?`<p>${sub}</p>`:''}</div>${star()}</div><div class="msync"><span class="dot msd ${syncState.cls}"></span><span class="ms">${h(syncState.text)}</span></div>`;
+const frame=inner=>`<div class="page">${['tl','tr','bl','br'].map(c=>`<svg class="corner ${c}" aria-hidden="true"><use href="#corner"/></svg>`).join('')}${inner}</div>`;
+const marker=n=>`<span class="marker">${star('')}<span style="position:relative">${n}</span></span>`;
+const verse=(kind,o)=>o?`<div class="card gold verse"><span class="kind">${kind}</span><p class="ar" lang="ar">${h(o.ar)}</p><p class="en">${h(o.en)}</p><div class="ref">${h(o.ref)}</div></div>`:'';
+
+function arcSVG(){const np=nextPrayer(),t=np.t,W=720,H=170,base=120,X=m=>m/1440*W,sr=t.sunrise,ss=t.maghrib,peak=28;
+ const Y=m=>{if(m>sr&&m<ss)return base-(base-peak)*Math.sin(Math.PI*(m-sr)/(ss-sr));const d=m<sr?sr-m:m-ss;return base+Math.min(34,d/6)};
+ let path='';for(let m=0;m<=1440;m+=10)path+=(m?'L':'M')+X(m).toFixed(1)+' '+Y(m).toFixed(1);
+ const marks=PRAY.map(([k])=>`<g transform="translate(${X(t[k]).toFixed(1)} ${Y(t[k]).toFixed(1)})"><rect x="-6" y="-6" width="12" height="12" transform="rotate(45)" fill="${prayed()[k]?'var(--green2)':'var(--card)'}" stroke="var(--gold)" stroke-width="2"/></g>`).join('');
+ const nx=X(np.nm).toFixed(1),ny=Y(np.nm).toFixed(1);
+ return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="The sun's path today with the five prayers">
+ <path d="${path} L${W} ${H} L0 ${H}Z" fill="var(--gold2)" opacity=".10"/>
+ <line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="var(--gold)" stroke-width="1.5" stroke-dasharray="2 5"/>
+ <path d="${path}" fill="none" stroke="var(--gold)" stroke-width="2.5"/>${marks}
+ <circle cx="${nx}" cy="${ny}" r="22" fill="var(--gold2)" opacity=".2"/><circle cx="${nx}" cy="${ny}" r="12" fill="var(--gold2)" stroke="var(--gold)" stroke-width="2"/></svg>`}
+function prayRow(d=today()){const np=nextPrayer(),t=ptimes(parseD(d)),p=prayed(d);
+ return`<div class="pr">${PRAY.map(([k,l,ar])=>`<button data-a="pray" data-k="${k}" data-d="${d}" class="${p[k]?'on':''} ${d===today()&&np.k===k&&!p[k]?'nx':''}" aria-pressed="${!!p[k]}" aria-label="${l}"><span class="ar" lang="ar">${ar}</span><b>${l}</b><span>${hm(t[k])}</span></button>`).join('')}</div>`}
+
+/* ---------------- views ---------------- */
+const V={};
+V.home=()=>{const n=new Date(),name=st().name,np=nextPrayer(),tt=todays(),dn=tt.filter(t=>isDone(t,today())).length,od=overdue(),ms=monthSum(today().slice(0,7)),vd=videosDue();
+ const inten=S.daily.intention[today()]||'',fri=n.getDay()===5,sadGoal=ms.inc*num(st().sadaqahPct)/100,bud=num(st().budget),bp=pct(ms.exp,bud);
+ const reading=S.books.items.filter(b=>b.status==='reading').slice(0,2),goals=S.goals.items.filter(g=>!g.done).slice(0,4);
+ const nm=pick(C.names),w=adhNow(),bkOld=SECS.some(k=>U[k])&&Date.now()-(Backup.lastAt||0)>7*864e5;
+ return frame(`<p class="basmala ar" lang="ar">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>`+
+ band('السَّلَامُ عَلَيْكُمْ',`Assalamu alaikum${name?', '+h(name):''}`,`${h(n.toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'}))} · ${h(hijri(n))}`)+
+ (od.length?`<div class="alert r"><b>${od.length} task${od.length>1?'s':''} missed</b><span class="grow">${h(od.slice(0,3).map(t=>t.title).join(' · '))}</span><button class="btn sm" data-a="moveall">Move to today</button></div>`:'')+
+ (bud&&bp>=80?`<div class="alert ${bp>=100?'r':''}"><b>Budget ${bp>=100?'exceeded':'almost used'}</b><span>${money(ms.exp)} of ${money(bud)} spent this month</span></div>`:'')+
+ (fri?`<div class="alert"><b>Jumuʿah</b><span class="grow">A blessed day for sadaqah, Surah Al-Kahf and sending salawat upon the Prophet ﷺ.</span><a class="btn sm" href="#money">Log sadaqah</a></div>`:'')+
+ (bkOld&&!(Backup.handle&&Backup.perm==='granted')?`<div class="alert"><b>Backup</b><span class="grow">No backup file in the last 7 days.</span><button class="btn sm" data-a="bk">Download backup</button></div>`:'')+
+ (installEvt&&!standalone()?`<div class="alert"><b>Install Nur</b><span class="grow">Put it on your home screen so it opens like an app and works offline.</span><button class="btn sm" data-a="install">Install</button></div>`:'')+
+ verse('Ayah of the day',pick(C.ayat))+
+ `<div class="g2" style="margin:22px 0 16px">${verse('Hadith of the day',pick(C.hadith,3))}
+ ${nm?`<div class="card gold verse name"><span class="kind">Name of Allah · ${(dayNo()%C.names.length)+1} of 99</span><p class="ar" lang="ar">${h(nm[0])}</p><p class="en"><b>${h(nm[1])}</b> — ${h(nm[2])}</p><div class="ref"><a href="#names" data-a="go" data-v="names">All 99 Names</a></div></div>`:''}</div>
+ <div class="arc"><div class="row between"><div><div class="mut small">Next prayer · ${h(st().city.name)}</div><div class="big">${np.l} <span class="ar" lang="ar" style="font-size:.6em">${np.ar}</span> <span class="mut" style="font-size:.55em">${hm(np.at)}</span></div></div><div style="text-align:right"><div class="mut small">in</div><div class="big" style="color:var(--gold)">${dur(np.left)}</div></div></div>${arcSVG()}${prayRow()}</div>
+ <div class="grid">
+ <div class="card"><h3>${w==='m'?'Morning':'Evening'} adhkar <a href="#dhikr" data-a="adh" data-v="${w}">Open</a></h3><div class="row between"><span class="big">${Math.round(adhProg(w))}%</span><span class="mut small">${adhDone(w)?'Completed, alhamdulillah':'of today’s '+(w==='m'?'morning':'evening')+' adhkar'}</span></div>${barH(adhProg(w))}</div>
+ <div class="card"><h3>Today's intention</h3><form data-f="intent" class="row"><input name="v" class="grow" maxlength="200" placeholder="My niyyah for today…" value="${h(inten)}"><button class="btn sm">Save</button></form></div>
+ <div class="card"><h3>Today <a href="#today">Open</a></h3><div class="row between"><span class="big">${dn}<span class="mut" style="font-size:.5em"> / ${tt.length}</span></span><span class="mut small">tasks done</span></div>${barH(pct(dn,tt.length))}
+  <ul class="list">${tt.filter(t=>!isDone(t,today())).slice(0,4).map(t=>`<li><button class="ck" data-a="tdone" data-id="${t.id}" aria-label="Done">✓</button><span class="grow">${h(t.title)}</span><span class="tag">${h(t.slot)}</span></li>`).join('')||'<li class="empty">All clear for today.</li>'}</ul></div>
+ <div class="card"><h3>Dhikr today <a href="#dhikr">Count</a></h3>${S.daily.dhikr.items.slice(0,4).map(i=>{const c=dlog()[i.id]||0;return`<div class="row between small"><b>${h(i.name)}</b><span class="mut">${c} / ${i.target}</span></div>${barH(pct(c,i.target))}`}).join('')}
+  <div class="row between small" style="margin-top:6px"><b>Quran pages</b><span class="mut">${num(S.daily.quran[today()])} / ${num(st().quranTarget)}</span></div></div>
+ <div class="card"><h3>This month <a href="#money">Money</a></h3>
+  <div class="row between"><span class="mut small">Income</span><b>${money(ms.inc)}</b></div>${st().incomeTarget?barH(pct(ms.inc,st().incomeTarget))+`<div class="mut small">${Math.round(pct(ms.inc,st().incomeTarget))}% of ${money(num(st().incomeTarget))} target</div>`:''}
+  <div class="row between" style="margin-top:8px"><span class="mut small">Spent</span><b>${money(ms.exp)}</b></div>${bud?barH(bp,bp>=100?'over':bp>=80?'warn':''):''}
+  <div class="row between" style="margin-top:8px"><span class="mut small">Sadaqah given</span><b style="color:var(--gold)">${money(ms.sad)}</b></div>${sadGoal?barH(pct(ms.sad,sadGoal),'warn')+`<div class="mut small">Goal ${money(sadGoal)} (${st().sadaqahPct}% of income)</div>`:''}</div>
+ <div class="card"><h3>Goals <a href="#goals">All</a></h3>${goals.map(g=>`<div class="row between small"><b>${h(g.title)}</b><span class="tag">${h(g.horizon)}</span></div>${barH(goalPct(g))}`).join('')||'<p class="empty">Add your first goal.</p>'}</div>
+ <div class="card"><h3>Watch again <a href="#videos">Videos</a></h3>${vd.slice(0,4).map(v=>`<div class="row" style="padding:4px 0"><span class="grow">${h(v.title)}</span><button class="btn sm ghost" data-a="vdone" data-id="${v.id}">Watched</button></div>`).join('')||'<p class="empty">Nothing due today.</p>'}</div>
+ <div class="card"><h3>Reading <a href="#reading">Shelf</a></h3>${reading.map(b=>`<div class="row between small"><b>${h(b.title)}</b><span class="mut">p. ${num(b.current)} / ${num(b.pages)||'?'}</span></div>${barH(pct(num(b.current),num(b.pages)))}`).join('')||'<p class="empty">No book in progress.</p>'}
+  <div class="mut small" style="margin-top:6px">${S.books.items.filter(b=>b.status==='done'&&String(b.finished||'').startsWith(String(n.getFullYear()))).length} of ${num(st().readTarget)} books finished this year</div></div>
+ <div class="card"><h3>Consistency</h3><div class="row between"><span>All five prayers</span><b>${prayStreak()} days</b></div><div class="row between"><span>Istighfar target</span><b>${dhikrStreak('istighfar')} days</b></div><p class="mut small" style="margin:8px 0 0">The deeds most beloved to Allah are the consistent ones, even if small.</p></div>
+ </div>`)};
+
+V.names=()=>frame(band('الأَسْمَاءُ الحُسْنَى','The 99 Names of Allah','Learn one each day. Today’s is highlighted.')+
+ `<div class="grid">${C.names.map((n,i)=>`<div class="card ${i===dayNo()%C.names.length?'gold':''}" style="text-align:center"><div class="row" style="justify-content:center">${marker(i+1)}</div><p class="ar" lang="ar" style="font-size:30px;margin:0;color:var(--green)">${h(n[0])}</p><b>${h(n[1])}</b><div class="mut small">${h(n[2])}</div></div>`).join('')}</div>`);
+
+V.today=()=>{const d=today(),tt=todays(),od=overdue(),up=S.tasks.items.filter(t=>t.repeat==='once'&&t.date>d).sort((a,b)=>a.date<b.date?-1:1);
+ const row=(t,dd=d,extra='')=>`<li class="${isDone(t,dd)?'done':''}"><button class="ck ${isDone(t,dd)?'on':''}" data-a="tdone" data-id="${t.id}" aria-label="Done">✓</button><span class="grow"><span class="t">${h(t.title)}</span>${t.time?` <span class="mut small">${h(t.time)}</span>`:''}</span>${t.repeat!=='once'?`<span class="tag t">${h(t.repeat)}</span>`:''}${extra}<button class="x" data-a="tdel" data-id="${t.id}" aria-label="Delete">×</button></li>`;
+ const slot=(s,ar)=>{const l=tt.filter(t=>t.slot===s).sort((a,b)=>(a.time||'99')<(b.time||'99')?-1:1);return`<div class="card"><h3><span>${s[0].toUpperCase()+s.slice(1)} <span class="ar" lang="ar" style="font-size:18px;color:var(--gold)">${ar}</span></span><span class="mut small">${l.filter(t=>isDone(t,d)).length}/${l.length}</span></h3><ul class="list">${l.map(t=>row(t)).join('')||'<li class="empty">Nothing here.</li>'}</ul></div>`};
+ return frame(band('اليَوْم','Today',h(fdate(d))+' · routines and one-off tasks')+
+ `<div class="card" style="margin-bottom:16px"><form class="f" data-f="task"><label class="w">Task<input name="title" required maxlength="160" placeholder="e.g. Send invoice to client"></label>
+ <label>Part of day<select name="slot">${opt(['morning','afternoon','night'],hrSlot())}</select></label><label>Repeats<select name="repeat">${opt([['once','Just once'],['daily','Every day'],['weekdays','Weekdays (Mon–Fri)'],['weekly','Every week']],'once')}</select></label>
+ <label>Date<input type="date" name="date" value="${d}"></label><label>Reminder time<input type="time" name="time"></label><button class="btn">Add task</button></form></div>`+
+ (od.length?`<div class="card" style="margin-bottom:16px;border-color:var(--red)"><h3>Missed <button class="btn sm" data-a="moveall">Move all to today</button></h3><ul class="list">${od.map(t=>row(t,t.date,`<span class="tag r">${h(fdate(t.date))}</span><button class="btn sm ghost" data-a="tmove" data-id="${t.id}">Today</button>`)).join('')}</ul></div>`:'')+
+ `<div class="grid">${slot('morning','الصباح')}${slot('afternoon','الظهيرة')}${slot('night','المساء')}</div>
+ <div class="card" style="margin-top:16px"><h3>Upcoming</h3><ul class="list">${up.map(t=>row(t,t.date,`<span class="tag a">${h(fdate(t.date))}</span>`)).join('')||'<li class="empty">No upcoming tasks. Add one with a future date.</li>'}</ul></div>`)};
+const hrSlot=()=>{const H=new Date().getHours();return H<12?'morning':H<17?'afternoon':'night'};
+
+V.prayer=()=>{const np=nextPrayer(),t=np.t,days=[...Array(7)].map((_,i)=>addDays(today(),-i)),wk=days.reduce((a,d)=>a+pcount(d),0);
+ return frame(band('الصَّلَاة','Prayer',`${h(st().city.name)} · calculated times, may differ 1–3 min from the official timetable`)+
+ `<div class="arc"><div class="row between"><div><div class="mut small">Next</div><div class="big">${np.l} · ${hm(np.at)}</div></div><div class="big" style="color:var(--gold)">${dur(np.left)}</div></div>${arcSVG()}${prayRow()}<p class="mut small" style="margin:10px 0 0">Tap a prayer to mark it as prayed. Sunrise ${hm(t.sunrise)}.</p></div>
+ <div class="g2"><div class="card"><h3>Last 7 days</h3><div class="scroll"><table class="wk"><thead><tr><th></th>${PRAY.map(([,l])=>`<th style="text-align:center">${l.slice(0,3)}</th>`).join('')}</tr></thead><tbody>
+ ${days.map(d=>`<tr><td>${h(fdate(d))}</td>${PRAY.map(([k,l])=>`<td><button data-a="pray" data-k="${k}" data-d="${d}" class="${prayed(d)[k]?'on':''}" aria-label="${l} ${d}"></button></td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+ <div class="card"><h3>Your record</h3><div class="big">${wk}<span class="mut" style="font-size:.45em"> / 35 this week</span></div>${barH(pct(wk,35))}<p>Days with all five: <b>${prayStreak()}</b> in a row</p>${verse('Reminder',C.ayat[1])}</div></div>`)};
+
+V.dhikr=()=>{const items=S.daily.dhikr.items,it=items.find(i=>i.id===ui.dk)||items[0],w=ui.ak||adhNow();
+ let counter='';
+ if(it){ui.dk=it.id;const c=dlog()[it.id]||0,p=pct(c,it.target),R=46,Cc=2*Math.PI*R,days=[...Array(14)].map((_,i)=>addDays(today(),i-13)),mx=Math.max(it.target,...days.map(d=>dlog(d)[it.id]||0));
+  counter=`<div class="chips" style="margin-bottom:8px">${items.map(i=>`<button class="chip ${i.id===it.id?'on':''}" data-a="dsel" data-id="${i.id}">${h(i.name)} · ${dlog()[i.id]||0}</button>`).join('')}</div>
+  <div class="g2"><div class="card" style="text-align:center">${it.ar?`<p class="ar" lang="ar" style="font-size:30px;margin:0;color:var(--green)">${h(it.ar)}</p>`:''}<h3 style="justify-content:center">${h(it.name)}</h3>
+  <div class="counter"><svg viewBox="0 0 100 100" style="transform:rotate(-90deg)"><circle cx="50" cy="50" r="${R}" fill="none" stroke="var(--line)" stroke-width="4"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="${c>=it.target?'var(--gold)':'var(--green2)'}" stroke-width="4" stroke-linecap="round" stroke-dasharray="${(Cc*p/100).toFixed(1)} ${Cc.toFixed(1)}"/></svg>
+  <button data-a="dinc" data-id="${it.id}" aria-label="Count one"><span class="n">${c}</span><span class="small" style="opacity:.75">of ${it.target}${c>=it.target?' · done':''}</span></button></div>
+  <div class="row" style="justify-content:center"><button class="btn sm ghost" data-a="ddec" data-id="${it.id}">−1</button><button class="btn sm ghost" data-a="dadd" data-id="${it.id}" data-n="10">+10</button><button class="btn sm ghost" data-a="dadd" data-id="${it.id}" data-n="33">+33</button><button class="btn sm ghost" data-a="dreset" data-id="${it.id}">Reset today</button>${items.length>1?`<button class="btn sm ghost" data-a="ddel" data-id="${it.id}">Remove</button>`:''}</div>
+  <p class="mut small">Streak: ${dhikrStreak(it.id)} days reaching ${it.target}</p></div>
+  <div class="card"><h3>Last 14 days</h3><div class="hist">${days.map(d=>{const v=dlog(d)[it.id]||0;return`<i class="${v?'':'z'}" style="height:${Math.max(3,pct(v,mx))}%" title="${d}: ${v}"></i>`}).join('')}</div><div class="row between mut small"><span>${h(fdate(days[0]))}</span><span>Today</span></div>
+  <h3 style="margin-top:18px">Quran today</h3><div class="row"><button class="btn sm ghost" data-a="qadd" data-n="-1">−1</button><span class="big">${num(S.daily.quran[today()])}</span><button class="btn sm" data-a="qadd" data-n="1">+1 page</button><span class="mut small">target ${num(st().quranTarget)} pages a day</span></div>
+  ${verse('Reminder',C.ayat.find(a=>a.ref.startsWith('Ar-Raʿd'))||null)}</div></div>`}
+ const L=adhList(w),log=adhLog(w);
+ return frame(band('الأَذْكَار','Adhkar & Dhikr','Morning and evening adhkar, your daily counters and Quran pages')+
+ `<div class="card gold" style="margin-bottom:18px"><h3><span>${w==='m'?'Morning':'Evening'} adhkar <span class="ar" lang="ar" style="font-size:20px;color:var(--gold)">${w==='m'?'أذكار الصباح':'أذكار المساء'}</span></span><span class="mut small">${Math.round(adhProg(w))}%</span></h3>
+ <div class="chips" style="margin-bottom:6px"><button class="chip ${w==='m'?'on':''}" data-a="adh" data-v="m">Morning</button><button class="chip ${w==='e'?'on':''}" data-a="adh" data-v="e">Evening</button></div>${barH(adhProg(w))}
+ ${L.map((a,i)=>{const c=log[a.id]||0,full=c>=a.n;return`<div class="dk ${full?'full':''}"><p class="ar" lang="ar" style="margin:0">${h(a.ar)}</p><div class="mut small">${h(a.en)} <span style="color:var(--gold);font-weight:700">· ${h(a.ref)}</span></div>
+  <div class="tap">${marker(i+1)}<button class="btn sm ${full?'gold':''}" data-a="adhinc" data-w="${w}" data-id="${a.id}">${full?'Done ✓':'Tap'} · ${c}/${a.n}</button>${c?`<button class="x" data-a="adhdec" data-w="${w}" data-id="${a.id}" aria-label="Undo one">↺</button>`:''}</div></div>`}).join('')}
+ <p class="mut small" style="margin:10px 0 0">Arabic text with short meanings in plain words. Check against your own mushaf or book of adhkar.</p></div>`+
+ counter+`<div class="card" style="margin-top:16px"><h3>Add a dhikr counter</h3><form class="f" data-f="dhikr"><label>Name<input name="name" required maxlength="60" placeholder="e.g. La ilaha illallah"></label><label>Arabic (optional)<input name="ar" dir="rtl" maxlength="120"></label><label>Daily target<input name="target" type="number" min="1" value="100"></label><button class="btn">Add</button></form></div>`)};
+
+V.money=()=>{const m=ui.month,ms=monthSum(m),base=st().base,bud=num(st().budget),bp=pct(ms.exp,bud),sadGoal=ms.inc*num(st().sadaqahPct)/100;
+ const mlabel=parseD(m+'-01').toLocaleDateString('en-GB',{month:'long',year:'numeric'}),cats=Object.entries(ms.cat).sort((a,b)=>b[1]-a[1]),cb=st().catBudgets||{},debts=S.money.debts.filter(x=>!x.settled);
+ return frame(band('المَال','Money',`All totals in ${h(base)} · rates editable in Settings`)+
+ `<div class="row" style="justify-content:center;margin-bottom:16px"><button class="btn sm ghost" data-a="mprev" aria-label="Previous month">‹</button><b style="min-width:150px;text-align:center">${h(mlabel)}</b><button class="btn sm ghost" data-a="mnext" aria-label="Next month">›</button></div>`+
+ (bud&&bp>=80?`<div class="alert ${bp>=100?'r':''}"><b>${bp>=100?'Over budget':'Close to your limit'}</b><span>${money(ms.exp)} of ${money(bud)} (${Math.round(bp)}%)</span></div>`:'')+
+ `<div class="grid"><div class="card"><div class="mut small">Income</div><div class="big">${money(ms.inc)}</div>${st().incomeTarget?barH(pct(ms.inc,st().incomeTarget))+`<div class="mut small">${Math.round(pct(ms.inc,st().incomeTarget))}% of ${money(num(st().incomeTarget))} monthly target</div>`:'<div class="mut small">Set a monthly salary target in Settings</div>'}
+ ${Object.entries(ms.src).map(([k,v])=>`<div class="row between small"><span>${h(k)}</span><b>${money(v)}</b></div>`).join('')}</div>
+ <div class="card"><div class="mut small">Spent</div><div class="big">${money(ms.exp)}</div>${bud?barH(bp,bp>=100?'over':bp>=80?'warn':'')+`<div class="mut small">Budget ${money(bud)}</div>`:'<div class="mut small">Set a monthly budget in Settings</div>'}<div class="row between" style="margin-top:8px"><span class="mut small">Left after spending</span><b style="color:${ms.inc-ms.exp<0?'var(--red)':'var(--green2)'}">${money(ms.inc-ms.exp)}</b></div></div>
+ <div class="card gold"><div class="mut small">Sadaqah & charity <span class="ar" lang="ar" style="color:var(--gold)">صدقة</span></div><div class="big" style="color:var(--gold)">${money(ms.sad)}</div>${sadGoal?barH(pct(ms.sad,sadGoal),'warn')+`<div class="mut small">Goal ${money(sadGoal)} · ${st().sadaqahPct}% of this month’s income</div>`:'<div class="mut small">Your goal appears once income is logged</div>'}<p class="small" style="margin:8px 0 0"><i>Charity never makes wealth less.</i> <span class="mut">— Muslim 2588</span></p></div></div>
+ <div class="card" style="margin:16px 0"><h3>Add income or expense</h3><form class="f" data-f="tx"><label>Type<select name="type" data-c="txtype">${opt([['expense','Expense'],['income','Income']],'expense')}</select></label>
+ <label>Amount<input name="amount" type="number" step="0.01" min="0" required inputmode="decimal"></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label>
+ <label>Category<select name="cat" id="txcat">${opt(CATS,'Food')}</select></label><label>Date<input type="date" name="date" value="${m===today().slice(0,7)?today():m+'-01'}"></label><label>Note<input name="note" maxlength="120"></label><button class="btn">Add</button></form></div>
+ <div class="g2"><div class="card"><h3>By category</h3>${cats.map(([k,v])=>{const lim=num(cb[k]),p=lim?pct(v,lim):pct(v,ms.exp);return`<div class="row between small"><b${k==='Sadaqah & charity'?' style="color:var(--gold)"':''}>${h(k)}</b><span>${money(v)}${lim?` <span class="mut">/ ${money(lim)}</span>`:''}</span></div>${barH(p,lim?(p>=100?'over':p>=80?'warn':''):'')}`}).join('')||'<p class="empty">No expenses this month.</p>'}</div>
+ <div class="card"><h3>Transactions</h3><div class="scroll"><table><thead><tr><th>Date</th><th>What</th><th class="n">Amount</th><th></th></tr></thead><tbody>
+ ${ms.tx.slice().sort((a,b)=>a.date<b.date?1:-1).map(t=>`<tr><td style="white-space:nowrap">${h(String(t.date).slice(5))}</td><td>${h(t.cat)}${t.note?`<div class="mut small">${h(t.note)}</div>`:''}</td><td class="n" style="color:${t.type==='income'?'var(--green2)':'inherit'}">${t.type==='income'?'+':'−'}${money(num(t.amount),t.cur)}</td><td><button class="x" data-a="txdel" data-id="${t.id}" aria-label="Delete">×</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nothing logged yet.</td></tr>'}</tbody></table></div></div></div>
+ <div class="g2" style="margin-top:16px"><div class="card"><h3>Lent & owed</h3><form class="f" data-f="debt"><label>Person<input name="person" required maxlength="60"></label><label>Direction<select name="dir">${opt([['lent','I lent them'],['owed','I owe them']],'lent')}</select></label><label>Amount<input name="amount" type="number" step="0.01" min="0" required></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label><label>Due<input type="date" name="due"></label><button class="btn">Add</button></form>
+ <ul class="list" style="margin-top:10px">${debts.map(x=>`<li><span class="tag ${x.dir==='lent'?'t':'r'}">${x.dir==='lent'?'Owes me':'I owe'}</span><span class="grow">${h(x.person)}${x.due?` <span class="mut small">due ${h(fdate(x.due))}</span>`:''}</span><b>${money(num(x.amount),x.cur)}</b><button class="btn sm ghost" data-a="settle" data-id="${x.id}">Settled</button></li>`).join('')||'<li class="empty">No open debts.</li>'}</ul></div>
+ <div class="card"><h3>Savings goals</h3><form class="f" data-f="saving"><label>For<input name="name" required maxlength="60" placeholder="e.g. Hajj, laptop"></label><label>Target<input name="target" type="number" min="1" required></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label><button class="btn">Add</button></form>
+ ${S.money.savings.map(s=>`<div style="margin-top:14px"><div class="row between"><b>${h(s.name)}</b><span class="small">${money(num(s.saved),s.cur)} / ${money(num(s.target),s.cur)}</span></div>${barH(pct(num(s.saved),num(s.target)))}<form class="row" data-f="dep" data-id="${s.id}"><input name="v" type="number" step="0.01" placeholder="Add amount" class="grow" required><button class="btn sm">Add</button><button type="button" class="x" data-a="sdel" data-id="${s.id}" aria-label="Delete">×</button></form></div>`).join('')}</div></div>`)};
+
+V.goals=()=>{const hz=['daily','weekly','monthly','yearly','life'],list=S.goals.items.filter(g=>ui.gh==='all'||g.horizon===ui.gh);
+ return frame(band('الأَهْدَاف','Goals & aims','Break big aims into steps. Progress fills as you tick them off.')+
+ `<div class="card" style="margin-bottom:16px"><form class="f" data-f="goal"><label class="w">Goal<input name="title" required maxlength="140" placeholder="e.g. Reach ${money(3000)} monthly income"></label>
+ <label>Timeframe<select name="horizon">${opt(hz,'monthly')}</select></label><label>Area<select name="area">${opt(['Deen','Work','Money','Health','Learning','Family','Personal'],'Work')}</select></label><label>Target date<input type="date" name="due"></label>
+ <label class="w">Why it matters (my niyyah)<input name="why" maxlength="240"></label><label class="w">Plan · what I need to learn<textarea name="plan" maxlength="2000"></textarea></label><button class="btn">Add goal</button></form></div>
+ <div class="chips" style="margin-bottom:14px">${['all',...hz].map(x=>`<button class="chip ${ui.gh===x?'on':''}" data-a="gh" data-v="${x}">${x[0].toUpperCase()+x.slice(1)}</button>`).join('')}</div>
+ <div class="g2">${list.map(g=>{const p=goalPct(g);return`<div class="card"><h3><span>${h(g.title)}</span><button class="x" data-a="gdel" data-id="${g.id}" aria-label="Delete">×</button></h3>
+ <div class="row small"><span class="tag t">${h(g.horizon)}</span><span class="tag">${h(g.area)}</span>${g.due?`<span class="tag ${g.due<today()&&p<100?'r':'a'}">by ${h(fdate(g.due))}</span>`:''}<span class="grow"></span><b>${Math.round(p)}%</b></div>${barH(p)}
+ ${g.why?`<p class="small"><b>Niyyah:</b> ${h(g.why)}</p>`:''}${g.plan?`<p class="small note"><b>Plan:</b> ${h(g.plan)}</p>`:''}
+ <ul class="list">${(g.steps||[]).map(s=>`<li class="${s.done?'done':''}"><button class="ck ${s.done?'on':''}" data-a="step" data-g="${g.id}" data-id="${s.id}" aria-label="Done">✓</button><span class="grow t">${h(s.t)}</span><button class="x" data-a="sdelstep" data-g="${g.id}" data-id="${s.id}" aria-label="Delete">×</button></li>`).join('')}</ul>
+ <form class="row" data-f="step" data-g="${g.id}" style="margin-top:8px"><input name="t" required maxlength="140" placeholder="Add a step" class="grow"><button class="btn sm">Add</button></form>
+ ${!(g.steps||[]).length?`<button class="btn sm ghost" style="margin-top:8px" data-a="gdone" data-id="${g.id}">${g.done?'Mark not done':'Mark done'}</button>`:''}</div>`}).join('')||'<p class="empty">No goals here yet.</p>'}</div>`)};
+
+V.reading=()=>{const b=S.books.items,yr=String(new Date().getFullYear()),fin=b.filter(x=>x.status==='done'&&String(x.finished||'').startsWith(yr)).length;
+ return frame(band('القِرَاءَة','Reading',`${fin} of ${num(st().readTarget)} books finished in ${yr}`)+barH(pct(fin,num(st().readTarget)))+
+ `<div class="card" style="margin:16px 0"><form class="f" data-f="book"><label class="w">Title<input name="title" required maxlength="140"></label><label>Author<input name="author" maxlength="80"></label><label>Total pages<input name="pages" type="number" min="1"></label><label>Status<select name="status">${opt([['reading','Reading now'],['want','Want to read'],['done','Finished']],'reading')}</select></label><button class="btn">Add book</button></form>
+ <p class="mut small" style="margin:10px 0 0">Coming next: open your own e-books inside Nur and save highlights straight from the page.</p></div>
+ <div class="g2">${['reading','want','done'].flatMap(s=>b.filter(x=>x.status===s)).map(x=>{const p=pct(num(x.current),num(x.pages));return`<div class="card"><h3><span>${h(x.title)}${x.author?`<div class="mut small" style="font-family:Manrope">${h(x.author)}</div>`:''}</span><button class="x" data-a="bdel" data-id="${x.id}" aria-label="Delete">×</button></h3>
+ <div class="row"><select data-c="bstatus" data-id="${x.id}" style="width:auto">${opt([['reading','Reading now'],['want','Want to read'],['done','Finished']],x.status)}</select><span class="grow"></span><b>${Math.round(p)}%</b></div>${barH(p)}
+ <form class="row" data-f="bpage" data-id="${x.id}"><label class="grow">Current page<input name="v" type="number" min="0" value="${num(x.current)}"></label><button class="btn sm" style="align-self:end">Update</button></form>
+ <h3 style="margin-top:14px;font-size:18px">Notes & passages</h3><ul class="list">${(x.notes||[]).map(n=>`<li><span class="grow note small">${n.page?`<b>p. ${h(n.page)}</b> `:''}${h(n.text)}</span><button class="x" data-a="bndel" data-b="${x.id}" data-id="${n.id}" aria-label="Delete">×</button></li>`).join('')||'<li class="empty small">No notes yet.</li>'}</ul>
+ <form class="f" data-f="bnote" data-id="${x.id}" style="margin-top:8px"><label class="w">Passage or thought<textarea name="text" required maxlength="4000" style="min-height:64px"></textarea></label><label>Page<input name="page" type="number" min="0"></label><button class="btn sm">Save note</button></form></div>`}).join('')||'<p class="empty">Your shelf is empty.</p>'}</div>`)};
+
+V.videos=()=>{const due=videosDue(),later=S.videos.items.filter(v=>v.next>today()).sort((a,b)=>a.next<b.next?-1:1);
+ const vrow=(v,isDue)=>{const u=httpsOnly(v.url);return`<li><span class="grow">${u?`<a href="${h(u)}" target="_blank" rel="noopener" style="color:var(--ink);font-weight:700">${h(v.title)}</a>`:`<b>${h(v.title)}</b>`}${v.note?`<div class="mut small">${h(v.note)}</div>`:''}<div class="mut small">Watched ${num(v.reviews)}× · ${isDue?(v.next<today()?'overdue':'due today'):'next '+h(fdate(v.next))}</div></span>${isDue?`<button class="btn sm" data-a="vdone" data-id="${v.id}">Watched</button><button class="btn sm ghost" data-a="vskip" data-id="${v.id}">Tomorrow</button>`:''}<button class="x" data-a="vdel" data-id="${v.id}" aria-label="Delete">×</button></li>`};
+ return frame(band('المُرَاجَعَة','Videos to repeat','Each time you watch, the next reminder moves further out: 1, 2, 4, 7, 15, 30, 60 days.')+
+ `<div class="card" style="margin-bottom:16px"><form class="f" data-f="video"><label class="w">Title<input name="title" required maxlength="140"></label><label class="w">Link (YouTube, Instagram…)<input name="url" type="url" placeholder="https://"></label><label class="w">Why I keep it<input name="note" maxlength="200"></label><button class="btn">Add video</button></form></div>
+ <div class="g2"><div class="card"><h3>Due now <span class="tag a">${due.length}</span></h3><ul class="list">${due.map(v=>vrow(v,true)).join('')||'<li class="empty">Nothing due. Come back tomorrow.</li>'}</ul></div>
+ <div class="card"><h3>Coming up</h3><ul class="list">${later.map(v=>vrow(v,false)).join('')||'<li class="empty">Videos you have watched wait here.</li>'}</ul></div></div>`)};
+
+function notesList(){const q=ui.q.trim().toLowerCase(),tag=ui.tag;
+ return S.notes.items.filter(n=>(ui.ns==='all'||n.kind===ui.ns)&&(!tag||(n.tags||[]).includes(tag))&&(!q||(n.title+' '+n.body+' '+(n.tags||[]).join(' ')).toLowerCase().includes(q)))
+ .sort((a,b)=>(b.pin?1:0)-(a.pin?1:0)||(a.date<b.date?1:-1))
+ .map(n=>`<div class="card"><h3><span>${n.pin?'<span class="tag a">Pinned</span> ':''}${h(n.title||'Untitled')}</span><span class="row" style="gap:0"><button class="x" data-a="npin" data-id="${n.id}" aria-label="Pin" title="Pin">★</button><button class="x" data-a="ndel" data-id="${n.id}" aria-label="Delete">×</button></span></h3>
+ <div class="mut small">${h(fdate(n.date))} · ${n.kind==='journal'?'Journal':'Note'}</div><p class="note">${h(n.body)}</p><div class="chips">${(n.tags||[]).map(t=>`<button class="tag" style="border:0;cursor:pointer" data-a="ntag" data-v="${h(t)}">#${h(t)}</button>`).join('')}</div></div>`).join('')||'<p class="empty">No notes match.</p>'}
+V.notes=()=>{const tags=[...new Set(S.notes.items.flatMap(n=>n.tags||[]))].sort();
+ return frame(band('المُذَكِّرَات','Notes & journal','Your private notebook. Everything is searchable and tagged.')+
+ `<div class="card" style="margin-bottom:16px"><form class="f" data-f="note"><label class="w">Title<input name="title" maxlength="140"></label><label class="w">Write<textarea name="body" required maxlength="20000"></textarea></label><label>Tags (comma separated)<input name="tags" placeholder="ideas, work"></label><label>Type<select name="kind">${opt([['note','Note'],['journal','Journal entry']],'note')}</select></label><button class="btn">Save</button></form></div>
+ <div class="row" style="margin-bottom:12px"><input id="q" class="grow" type="search" placeholder="Search notes" value="${h(ui.q)}" style="max-width:420px"><div class="chips">${[['all','All'],['note','Notes'],['journal','Journal']].map(([v,l])=>`<button class="chip ${ui.ns===v?'on':''}" data-a="ns" data-v="${v}">${l}</button>`).join('')}</div></div>
+ ${tags.length?`<div class="chips" style="margin-bottom:14px">${tags.map(t=>`<button class="chip ${ui.tag===t?'on':''}" data-a="ntag" data-v="${h(t)}">#${h(t)}</button>`).join('')}</div>`:''}
+ <div class="g2" id="nl">${notesList()}</div>`)};
+
+V.setup=()=>{const s=st(),c=s.city,sc=Sync.cfg||{},ago=t=>t?new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'never';
+ const syncCard=!sc.refresh?`<form class="f" data-f="sbin"><label class="w">Supabase project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co" value="${h(sc.url||'')}"></label><label class="w">Anon public key<input name="anon" required value="${h(sc.anon||'')}" autocomplete="off"></label><label>Email<input name="email" type="email" required value="${h(sc.email||'')}" autocomplete="username"></label><label>Password<input name="pw" type="password" required minlength="8" autocomplete="current-password"></label><input type="hidden" name="mode" value="in"><button class="btn" data-a="mode" data-v="in">Sign in</button><button class="btn ghost" data-a="mode" data-v="up">Create account</button></form>
+  <details style="margin-top:12px"><summary><b>How to set up Supabase (5 minutes, free)</b></summary><ol class="steps small"><li>Go to <b>supabase.com</b>, sign up for free and click <b>New project</b>. Pick a strong database password and the region closest to you.</li><li>In the project open <b>SQL Editor</b>, paste the code below and press <b>Run</b>.</li><li>Open <b>Project Settings → API</b> (or <b>Data API</b>). Copy the <b>Project URL</b> and the <b>anon public</b> key into the fields above.</li><li>Choose an email and password, press <b>Create account</b>, confirm the email Supabase sends, then press <b>Sign in</b>.</li><li>Set your passphrase. Use the same URL, key, email, password and passphrase on your other devices.</li></ol><pre id="sql">${h(SQL)}</pre><button class="btn sm ghost" data-a="copysql">Copy SQL</button></details>`
+ :!Sync.key?`<p class="small">Signed in as <b>${h(sc.email)}</b>. Now enter your <b>encryption passphrase</b>. Your data is locked with it before it leaves this device. On your first device you are creating it, so write it down somewhere safe: <b>if it is lost, synced data cannot be recovered</b> (your device copy and backup files still work).</p><form class="f" data-f="sbpass"><label class="w">Passphrase (at least 10 characters)<input name="p" type="password" required minlength="10" autocomplete="new-password"></label><button class="btn">Unlock sync</button></form><button class="btn sm ghost" style="margin-top:10px" data-a="sbout">Sign out</button>`
+ :`<p class="small">Signed in as <b>${h(sc.email)}</b>. Encrypted on this device before upload. Last sync: <b>${h(ago(Sync.last))}</b>.</p><div class="row"><button class="btn" data-a="sbnow">Sync now</button><button class="btn ghost" data-a="sbout">Sign out on this device</button></div>`;
+ return frame(band('الإِعْدَادَات','Settings','You, security, sync, backups, location, currencies and targets')+
+ `<div class="g2">
+ <div class="card gold"><h3>Sync between devices</h3>${syncCard}</div>
+ <div class="card gold"><h3>Backup files</h3><p class="small">A backup file is your safety net, even if you lose the online database. Last backup on this device: <b>${h(ago(Backup.lastAt))}</b>.</p>
+  <div class="row"><button class="btn" data-a="bk">Download backup</button>${Sync.key?'<button class="btn ghost" data-a="bkenc">Download locked backup</button>':''}</div>
+  ${Backup.supported()?`<p class="small" style="margin-top:14px"><b>Automatic backup file</b> (laptop): Nur keeps one file on your computer up to date after every change.${Backup.handle?` Last written: <b>${h(ago(Backup.autoAt))}</b>.`:''}</p><div class="row">${!Backup.handle?'<button class="btn ghost" data-a="bkpick">Choose backup file</button>':Backup.perm!=='granted'?'<button class="btn gold" data-a="bkallow">Allow auto-backup</button><button class="btn ghost sm" data-a="bkpick">Change file</button>':'<span class="tag t">On</span><button class="btn ghost sm" data-a="bkpick">Change file</button>'}</div>`:'<p class="small mut" style="margin-top:12px">Automatic backup files work in Chrome or Edge on a laptop. On the phone, use Download backup and save it to Files or Google Drive.</p>'}
+  <form class="f" data-f="restore" style="margin-top:14px"><label class="w">Restore from a backup file<input type="file" name="file" accept=".json,application/json" required></label><button class="btn ghost">Restore</button></form></div>
+ <div class="card"><h3>You</h3><form class="f" data-f="prof"><label class="w">Your name<input name="name" value="${h(s.name)}" maxlength="60"></label><label>Monthly salary target (${h(s.base)})<input name="incomeTarget" type="number" min="0" value="${num(s.incomeTarget)}"></label><label>Monthly spending budget (${h(s.base)})<input name="budget" type="number" min="0" value="${num(s.budget)}"></label><label>Sadaqah goal (% of income)<input name="sadaqahPct" type="number" min="0" step="0.5" value="${num(s.sadaqahPct)}"></label><label>Books per year<input name="readTarget" type="number" min="0" value="${num(s.readTarget)}"></label><label>Quran pages per day<input name="quranTarget" type="number" min="0" value="${num(s.quranTarget)}"></label><label class="w">Income sources (comma separated)<input name="sources" value="${h(s.sources.join(', '))}"></label><label>Look<select name="theme">${opt([['auto','Follow device'],['light','Day — cream paper'],['dark','Night — dark green']],s.theme||'auto')}</select></label><button class="btn">Save</button></form></div>
+ <div class="card"><h3>PIN lock</h3><p class="small mut">${s.pin?'A PIN is set. Nur asks for it each time it opens.':'Add a 4–8 digit PIN so Nur asks for it every time it opens.'}</p><form class="f" data-f="pin"><label>New PIN<input name="p1" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><label>Repeat PIN<input name="p2" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><button class="btn">${s.pin?'Change PIN':'Set PIN'}</button></form>${s.pin?'<button class="btn ghost sm" style="margin-top:10px" data-a="pinoff">Remove PIN</button>':''}
+  <h3 style="margin-top:18px">Reminders</h3><p class="small mut">Prayer times, morning and evening adhkar, task times and an istighfar nudge at 8 PM. They work while Nur is open or running in the background; fully closed-app reminders come with the Android/iOS version.</p>${Notify.on?'<span class="tag t">On</span> <button class="btn sm ghost" data-a="noff">Turn off</button>':'<button class="btn sm" data-a="non">Turn on reminders</button>'}
+  ${installEvt&&!standalone()?'<h3 style="margin-top:18px">Install</h3><button class="btn gold" data-a="install">Install Nur on this device</button>':!standalone()?'<p class="small mut" style="margin-top:14px"><b>Install:</b> on iPhone, tap Share → Add to Home Screen. On Android or a laptop, use the browser menu → Install app.</p>':''}</div>
+ <div class="card"><h3>Prayer location</h3><form class="f" data-f="city"><label class="w">City name<input name="name" value="${h(c.name)}"></label><label>Latitude<input name="lat" type="number" step="0.0001" value="${num(c.lat)}"></label><label>Longitude<input name="lng" type="number" step="0.0001" value="${num(c.lng)}"></label><label>UTC offset (hours)<input name="tz" type="number" step="0.5" value="${num(c.tz)}"></label><label>Fajr angle<input name="fajr" type="number" step="0.1" value="${num(c.fajr)}"></label><label>Isha angle<input name="isha" type="number" step="0.1" value="${num(c.isha)}"></label><button class="btn">Save</button></form><p class="small mut">Dubai uses 18.2° for both. Asr follows the standard (Shafiʿi) method.</p></div>
+ <div class="card"><h3>Currencies</h3><form class="f" data-f="cur"><label>Show totals in<select name="base">${opt(CURS,s.base)}</select></label>${CURS.map(k=>`<label>1 USD in ${k}<input name="r_${k}" type="number" step="0.0001" min="0" value="${num(s.rates[k])}" ${k==='USD'?'readonly':''}></label>`).join('')}<button class="btn">Save</button></form><p class="small mut">Update the TJS rate from time to time. AED is pegged at 3.6725.</p></div>
+ </div>`)};
+
+/* ---------------- render ---------------- */
+let pendingRender=false;
+function typing(){const a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#main').contains(a)&&a.type!=='file'}
+document.addEventListener('focusout',()=>setTimeout(()=>{if(pendingRender&&!typing()){pendingRender=false;render()}},50));
+function applyTheme(){const t=st().theme;if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;
+ const m=document.querySelector('meta[name=theme-color]');if(m)m.content=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)?'#08120e':'#0f4a37'}
+function render(){const v=V[ui.view]?ui.view:'home';ui.view=v;applyTheme();
+ $('#navl').innerHTML=NAV.map(([k,l,ar])=>`<a href="#${k}" class="${k===v||(v==='names'&&k==='home')?'on':''}"><span>${l}</span><span class="ar" lang="ar">${ar}</span></a>`).join('');
+ const y=scrollY;$('#main').innerHTML=V[v]();scrollTo(0,y);
+ const q=$('#q');if(q)q.addEventListener('input',()=>{ui.q=q.value;$('#nl').innerHTML=notesList()})}
+function route(){const v=(location.hash||'#home').slice(1);ui.view=V[v]?v:'home';render();scrollTo(0,0);const a=document.querySelector('nav a.on');if(a&&a.scrollIntoView)a.scrollIntoView({inline:'center',block:'nearest'})}
+addEventListener('hashchange',route);
+
+let tT;function toast(msg,undo){const o=$('#ov');o.querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');const s=document.createElement('span');s.textContent=msg;d.append(s);
+ if(undo){const b=document.createElement('button');b.textContent='Undo';b.onclick=()=>{undo();d.remove()};d.append(b)}o.append(d);clearTimeout(tT);tT=setTimeout(()=>d.remove(),5000)}
+function del(sec,fn,label){const prev=clone(S[sec]);fn();save(sec);toast(label+' deleted',()=>{S[sec]=prev;save(sec)})}
+
+/* ---------------- actions ---------------- */
+const findT=id=>S.tasks.items.find(t=>t.id===id);
+const busy=async(btn,fn)=>{if(btn){btn.disabled=true}try{await fn()}catch(e){toast(e.message||'Something went wrong')}finally{if(btn)btn.disabled=false}};
+const A={
+ go(d){location.hash='#'+d.v},
+ tdone(d){const t=findT(d.id);if(!t)return;t.done=t.done||{};const k=t.repeat==='once'?t.date:today();if(t.done[k])delete t.done[k];else t.done[k]=1;save('tasks')},
+ tdel(d){del('tasks',()=>S.tasks.items=S.tasks.items.filter(t=>t.id!==d.id),'Task')},
+ tmove(d){const t=findT(d.id);if(t){t.date=today();save('tasks')}},
+ moveall(){for(const t of overdue())t.date=today();save('tasks');toast('Moved to today')},
+ pray(d){const p=S.daily.prayers[d.d]=S.daily.prayers[d.d]||{};p[d.k]=!p[d.k];save('daily')},
+ dsel(d){ui.dk=d.id;render()},
+ dinc(d){const l=S.daily.dhikr.log[today()]=S.daily.dhikr.log[today()]||{};l[d.id]=(l[d.id]||0)+1;const it=S.daily.dhikr.items.find(i=>i.id===d.id);try{navigator.vibrate&&navigator.vibrate(l[d.id]===it?.target?[60,40,60]:8)}catch(e){}save('daily')},
+ dadd(d){const l=S.daily.dhikr.log[today()]=S.daily.dhikr.log[today()]||{};l[d.id]=(l[d.id]||0)+num(d.n);save('daily')},
+ ddec(d){const l=S.daily.dhikr.log[today()]||{};if(l[d.id]>0){l[d.id]--;S.daily.dhikr.log[today()]=l;save('daily')}},
+ dreset(d){const prev=clone(S.daily);const l=S.daily.dhikr.log[today()]||{};delete l[d.id];save('daily');toast('Today’s count reset',()=>{S.daily=prev;save('daily')})},
+ ddel(d){del('daily',()=>{S.daily.dhikr.items=S.daily.dhikr.items.filter(i=>i.id!==d.id);ui.dk=S.daily.dhikr.items[0]?.id},'Dhikr')},
+ qadd(d){S.daily.quran[today()]=Math.max(0,num(S.daily.quran[today()])+num(d.n));save('daily')},
+ adh(d){ui.ak=d.v;if(ui.view!=='dhikr')location.hash='#dhikr';else render()},
+ adhinc(d){const a=S.daily.adhkar=S.daily.adhkar||{},day=a[today()]=a[today()]||{},w=day[d.w]=day[d.w]||{},it=C.adhkar.find(x=>x.id===d.id);if(!it)return;w[d.id]=Math.min(it.n,(w[d.id]||0)+1);try{navigator.vibrate&&navigator.vibrate(w[d.id]===it.n?[40,30,40]:8)}catch(e){}save('daily');if(adhDone(d.w)&&w[d.id]===it.n)toast('Adhkar complete — may Allah accept')},
+ adhdec(d){const w=((S.daily.adhkar||{})[today()]||{})[d.w];if(w&&w[d.id]>0){w[d.id]--;save('daily')}},
+ mprev(){const x=parseD(ui.month+'-01');x.setMonth(x.getMonth()-1);ui.month=dkey(x).slice(0,7);render()},
+ mnext(){const x=parseD(ui.month+'-01');x.setMonth(x.getMonth()+1);ui.month=dkey(x).slice(0,7);render()},
+ txdel(d){del('money',()=>S.money.tx=S.money.tx.filter(t=>t.id!==d.id),'Transaction')},
+ settle(d){const x=S.money.debts.find(x=>x.id===d.id);if(x){x.settled=today();save('money');toast('Marked settled',()=>{delete x.settled;save('money')})}},
+ sdel(d){del('money',()=>S.money.savings=S.money.savings.filter(s=>s.id!==d.id),'Savings goal')},
+ gh(d){ui.gh=d.v;render()},
+ gdel(d){del('goals',()=>S.goals.items=S.goals.items.filter(g=>g.id!==d.id),'Goal')},
+ gdone(d){const g=S.goals.items.find(g=>g.id===d.id);if(g){g.done=!g.done;save('goals')}},
+ step(d){const g=S.goals.items.find(g=>g.id===d.g),s=g?.steps.find(s=>s.id===d.id);if(s){s.done=!s.done;g.done=g.steps.every(x=>x.done);save('goals')}},
+ sdelstep(d){const g=S.goals.items.find(g=>g.id===d.g);if(g){g.steps=g.steps.filter(s=>s.id!==d.id);save('goals')}},
+ bdel(d){del('books',()=>S.books.items=S.books.items.filter(b=>b.id!==d.id),'Book')},
+ bndel(d){const b=S.books.items.find(b=>b.id===d.b);if(b)del('books',()=>b.notes=b.notes.filter(n=>n.id!==d.id),'Note')},
+ vdone(d){const v=S.videos.items.find(v=>v.id===d.id);if(!v)return;v.reviews=num(v.reviews)+1;v.level=Math.min(IVL.length-1,num(v.level)+(v.reviews>1?1:0));v.next=addDays(today(),IVL[v.level]);v.last=today();save('videos');toast('Next review '+fdate(v.next))},
+ vskip(d){const v=S.videos.items.find(v=>v.id===d.id);if(v){v.next=addDays(today(),1);save('videos')}},
+ vdel(d){del('videos',()=>S.videos.items=S.videos.items.filter(v=>v.id!==d.id),'Video')},
+ ns(d){ui.ns=d.v;render()},
+ ntag(d){ui.tag=ui.tag===d.v?'':d.v;if(ui.view!=='notes')location.hash='#notes';else render()},
+ npin(d){const n=S.notes.items.find(n=>n.id===d.id);if(n){n.pin=!n.pin;save('notes')}},
+ ndel(d){del('notes',()=>S.notes.items=S.notes.items.filter(n=>n.id!==d.id),'Note')},
+ pinoff(){st().pin='';save('settings');toast('PIN removed')},
+ bk(d,b){busy(b,()=>Backup.download(false))},
+ bkenc(d,b){busy(b,()=>Backup.download(true))},
+ bkpick(){Backup.choose()},
+ bkallow(){Backup.allow()},
+ non(){Notify.enable()},noff(){Notify.off()},
+ async install(){if(!installEvt)return;installEvt.prompt();await installEvt.userChoice.catch(()=>{});installEvt=null;render()},
+ mode(d,b){const f=b.form;if(f)f.elements.mode.value=d.v;if(f&&f.reportValidity())f.requestSubmit()},
+ sbnow(d,b){busy(b,()=>Sync.run(true))},
+ sbout(d,b){busy(b,async()=>{await Sync.signOut();toast('Signed out on this device. Your data stays here.');render()})},
+ async copysql(){try{await navigator.clipboard.writeText(SQL);toast('SQL copied')}catch(e){toast('Select the text and copy it')}}
+};
+const F={
+ intent(v){S.daily.intention[today()]=v.v.trim();save('daily');toast('Intention saved')},
+ task(v){S.tasks.items.push({id:uid(),title:v.title.trim(),slot:v.slot,repeat:v.repeat,date:v.date||today(),time:v.time||'',done:{}});save('tasks');toast('Task added')},
+ dhikr(v){const id=uid();S.daily.dhikr.items.push({id,name:v.name.trim(),ar:(v.ar||'').trim(),target:Math.max(1,num(v.target))});ui.dk=id;save('daily')},
+ tx(v){S.money.tx.push({id:uid(),type:v.type,amount:num(v.amount),cur:v.cur,cat:v.cat,date:v.date||today(),note:v.note.trim()});ui.month=(v.date||today()).slice(0,7);save('money');toast((v.type==='income'?'Income':'Expense')+' added'+(v.cat==='Sadaqah & charity'?' — may Allah accept it':''))},
+ debt(v){S.money.debts.push({id:uid(),person:v.person.trim(),dir:v.dir,amount:num(v.amount),cur:v.cur,due:v.due||''});save('money')},
+ saving(v){S.money.savings.push({id:uid(),name:v.name.trim(),target:num(v.target),saved:0,cur:v.cur});save('money')},
+ dep(v,f){const s=S.money.savings.find(s=>s.id===f.dataset.id);if(s){s.saved=num(s.saved)+num(v.v);save('money')}},
+ goal(v){S.goals.items.unshift({id:uid(),title:v.title.trim(),horizon:v.horizon,area:v.area,due:v.due||'',why:v.why.trim(),plan:v.plan.trim(),steps:[],created:today()});save('goals');toast('Goal added')},
+ step(v,f){const g=S.goals.items.find(g=>g.id===f.dataset.g);if(g){g.steps=g.steps||[];g.steps.push({id:uid(),t:v.t.trim(),done:false});g.done=false;save('goals')}},
+ book(v){S.books.items.unshift({id:uid(),title:v.title.trim(),author:v.author.trim(),pages:num(v.pages),current:0,status:v.status,notes:[],finished:v.status==='done'?today():''});save('books')},
+ bpage(v,f){const b=S.books.items.find(b=>b.id===f.dataset.id);if(b){b.current=num(v.v);if(b.pages&&b.current>=b.pages&&b.status!=='done'){b.status='done';b.finished=today();toast('Finished — well done')}save('books')}},
+ bnote(v,f){const b=S.books.items.find(b=>b.id===f.dataset.id);if(b){b.notes=b.notes||[];b.notes.push({id:uid(),text:v.text.trim(),page:v.page,date:today()});save('books')}},
+ video(v){S.videos.items.push({id:uid(),title:v.title.trim(),url:v.url.trim(),note:v.note.trim(),level:0,reviews:0,next:today(),added:today()});save('videos');toast('Added — due today')},
+ note(v){S.notes.items.push({id:uid(),title:v.title.trim(),body:v.body,tags:v.tags.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean),kind:v.kind,date:today(),pin:false});save('notes');toast('Saved')},
+ prof(v){const s=st();s.name=v.name.trim();s.theme=v.theme;for(const k of['incomeTarget','budget','sadaqahPct','readTarget','quranTarget'])s[k]=num(v[k]);s.sources=v.sources.split(',').map(x=>x.trim()).filter(Boolean);save('settings');toast('Saved')},
+ async pin(v){if(v.p1!==v.p2)return toast('The two PINs don’t match');st().pin=await hash(v.p1);unlocked(true);save('settings');toast('PIN set')},
+ city(v){Object.assign(st().city,{name:v.name.trim()||'Dubai',lat:num(v.lat),lng:num(v.lng),tz:num(v.tz),fajr:num(v.fajr),isha:num(v.isha)});save('settings');toast('Location saved')},
+ cur(v){const s=st();s.base=v.base;for(const k of CURS)s.rates[k]=k==='USD'?1:(num(v['r_'+k])||s.rates[k]);save('settings');toast('Currencies saved')},
+ async restore(v){const f=v.file;if(!f||!f.size)return;try{await Backup.restoreText(await f.text())}catch(e){toast(e.message||'That file is not a Nur backup')}},
+ async sbin(v,f){await busy(f.querySelector('button'),async()=>{await Sync.connect(v.url,v.anon,v.email,v.pw,v.mode);toast('Signed in');render()})},
+ async sbpass(v,f){await busy(f.querySelector('button'),async()=>{toast('Unlocking…');await Sync.setPass(v.p);toast('Sync is on');render()})}
+};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const f=A[b.dataset.a];if(f){e.preventDefault();f(b.dataset,b)}});
+document.addEventListener('submit',e=>{const f=e.target.closest('form[data-f]');if(!f)return;e.preventDefault();const fn=F[f.dataset.f];if(fn)fn(Object.fromEntries(new FormData(f)),f)});
+document.addEventListener('change',e=>{const el=e.target;if(el.dataset.c==='bstatus'){const b=S.books.items.find(b=>b.id===el.dataset.id);if(b){b.status=el.value;if(el.value==='done'&&!b.finished)b.finished=today();save('books')}}
+ if(el.dataset.c==='txtype'){const c=$('#txcat');if(c)c.innerHTML=el.value==='income'?opt(st().sources.concat(['Bonus','Gift','Other income'])):opt(CATS,'Food')}});
+
+/* ---------------- PIN lock ---------------- */
+async function hash(p){const b=await crypto.subtle.digest('SHA-256',enc.encode('nur:'+p));return toB64(b)}
+function unlocked(set){try{if(set)sessionStorage.setItem('nur-ok',st().pin);return sessionStorage.getItem('nur-ok')===st().pin}catch(e){if(set)window.__nurok=st().pin;return window.__nurok===st().pin}}
+function checkLock(){if(!st().pin||unlocked()||$('.lock'))return;const o=document.createElement('div');o.className='lock';
+ o.innerHTML='<form class="card gold"><p class="ar basmala" lang="ar" style="margin:0">نُور</p><p class="mut small" style="margin:0">Enter your PIN</p><input type="password" inputmode="numeric" autocomplete="current-password" aria-label="PIN" required><button class="btn">Unlock</button><p class="small" style="color:var(--red);margin:0;min-height:1.2em"></p></form>';
+ document.body.append(o);const i=o.querySelector('input');i.focus();
+ o.querySelector('form').addEventListener('submit',async e=>{e.preventDefault();if(await hash(i.value)===st().pin){unlocked(true);o.remove()}else{o.querySelector('p:last-child').textContent='Wrong PIN';i.value=''}})}
+
+/* ---------------- start ---------------- */
+(async()=>{
+ applyLoaded(await idb.get('state'));
+ await Promise.all([Sync.load(),Backup.load(),Notify.load()]);
+ route();checkLock();Notify.plan();Sync.run();
+ if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
+ setInterval(()=>{if(!typing()&&(ui.view==='home'||ui.view==='prayer'))render()},60000);
+})();
+}
