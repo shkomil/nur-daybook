@@ -258,7 +258,7 @@ V.home=()=>{const n=new Date(),name=st().name,np=nextPrayer(),tt=todays(),dn=tt.
   <div class="row between" style="margin-top:8px"><span class="mut small">Sadaqah given</span><b style="color:var(--gold)">${money(ms.sad)}</b></div>${sadGoal?barH(pct(ms.sad,sadGoal),'warn')+`<div class="mut small">Goal ${money(sadGoal)} (${st().sadaqahPct}% of income)</div>`:''}</div>
  <div class="card"><h3>Goals <a href="#goals">All</a></h3>${goals.map(g=>`<div class="row between small"><b>${h(g.title)}</b><span class="tag">${h(g.horizon)}</span></div>${barH(goalPct(g))}`).join('')||'<p class="empty">Add your first goal.</p>'}</div>
  <div class="card"><h3>Watch again <a href="#videos">Videos</a></h3>${vd.slice(0,4).map(v=>`<div class="row" style="padding:4px 0"><span class="grow">${h(v.title)}</span><button class="btn sm ghost" data-a="vdone" data-id="${v.id}">Watched</button></div>`).join('')||'<p class="empty">Nothing due today.</p>'}</div>
- <div class="card"><h3>Reading <a href="#reading">Shelf</a></h3>${reading.map(b=>`<div class="row between small"><b>${h(b.title)}</b><span class="mut">p. ${num(b.current)} / ${num(b.pages)||'?'}</span></div>${barH(pct(num(b.current),num(b.pages)))}`).join('')||'<p class="empty">No book in progress.</p>'}
+ <div class="card"><h3>Reading <a href="#reading">Shelf</a></h3>${reading.map(b=>`<div class="row between small"><b>${h(b.title)}</b><span class="mut">${Math.round(bookPct(b))}%</span></div>${barH(bookPct(b))}`).join('')||'<p class="empty">No book in progress.</p>'}
   <div class="mut small" style="margin-top:6px">${S.books.items.filter(b=>b.status==='done'&&String(b.finished||'').startsWith(String(n.getFullYear()))).length} of ${num(st().readTarget)} books finished this year</div></div>
  <div class="card"><h3>Consistency</h3><div class="row between"><span>All five prayers</span><b>${prayStreak()} days</b></div><div class="row between"><span>Istighfar target</span><b>${dhikrStreak('istighfar')} days</b></div><p class="mut small" style="margin:8px 0 0">The deeds most beloved to Allah are the consistent ones, even if small.</p></div>
  </div>`)};
@@ -342,11 +342,11 @@ V.goals=()=>{const hz=['daily','weekly','monthly','yearly','life'],list=S.goals.
 V.reading=()=>{const b=S.books.items,yr=String(new Date().getFullYear()),fin=b.filter(x=>x.status==='done'&&String(x.finished||'').startsWith(yr)).length;
  return frame(band('القِرَاءَة','Reading',`${fin} of ${num(st().readTarget)} books finished in ${yr}`)+barH(pct(fin,num(st().readTarget)))+
  `<div class="card" style="margin:16px 0"><form class="f" data-f="book"><label class="w">Title<input name="title" required maxlength="140"></label><label>Author<input name="author" maxlength="80"></label><label>Total pages<input name="pages" type="number" min="1"></label><label>Status<select name="status">${opt([['reading','Reading now'],['want','Want to read'],['done','Finished']],'reading')}</select></label><button class="btn">Add book</button></form>
- <p class="mut small" style="margin:10px 0 0">Coming next: open your own e-books inside Nur and save highlights straight from the page.</p></div>
- <div class="g2">${['reading','want','done'].flatMap(s=>b.filter(x=>x.status===s)).map(x=>{const p=pct(num(x.current),num(x.pages));return`<div class="card"><h3><span>${h(x.title)}${x.author?`<div class="mut small" style="font-family:Manrope">${h(x.author)}</div>`:''}</span><button class="x" data-a="bdel" data-id="${x.id}" aria-label="Delete">×</button></h3>
+ <div class="row" style="margin-top:12px"><span class="btn gold filebtn">Open a book file (EPUB, PDF, TXT)<input type="file" accept=".epub,.pdf,.txt,application/epub+zip,application/pdf,text/plain" data-c="bknew" aria-label="Open a book file"></span></div><p class="mut small" style="margin:8px 0 0">Book files stay on this device. Your page, progress and saved passages sync to your other devices.</p></div>
+ <div class="g2">${['reading','want','done'].flatMap(s=>b.filter(x=>x.status===s)).map(x=>{const p=bookPct(x),hf=Reader.have.has(x.id);return`<div class="card"><h3><span>${h(x.title)}${x.author?`<div class="mut small" style="font-family:Manrope">${h(x.author)}</div>`:''}</span><button class="x" data-a="bdel" data-id="${x.id}" aria-label="Delete">×</button></h3>
  <div class="row"><select data-c="bstatus" data-id="${x.id}" style="width:auto">${opt([['reading','Reading now'],['want','Want to read'],['done','Finished']],x.status)}</select><span class="grow"></span><b>${Math.round(p)}%</b></div>${barH(p)}
- <form class="row" data-f="bpage" data-id="${x.id}"><label class="grow">Current page<input name="v" type="number" min="0" value="${num(x.current)}"></label><button class="btn sm" style="align-self:end">Update</button></form>
- <h3 style="margin-top:14px;font-size:18px">Notes & passages</h3><ul class="list">${(x.notes||[]).map(n=>`<li><span class="grow note small">${n.page?`<b>p. ${h(n.page)}</b> `:''}${h(n.text)}</span><button class="x" data-a="bndel" data-b="${x.id}" data-id="${n.id}" aria-label="Delete">×</button></li>`).join('')||'<li class="empty small">No notes yet.</li>'}</ul>
+ <div class="row" style="margin:6px 0 10px">${hf?`<button class="btn" data-a="ropen" data-id="${x.id}">Read${x.kind?' '+h(x.kind.toUpperCase()):''}</button><button class="btn sm ghost" data-a="rdrop" data-id="${x.id}">Remove file from this device</button>`:`<span class="btn ghost sm filebtn">${x.file?'Attach '+h(x.file)+' on this device':'Attach book file'}<input type="file" accept=".epub,.pdf,.txt,application/epub+zip,application/pdf,text/plain" data-c="bkfile" data-id="${x.id}" aria-label="Attach book file"></span>`}</div><form class="row" data-f="bpage" data-id="${x.id}"><label class="grow">Current page<input name="v" type="number" min="0" value="${num(x.current)}"></label><button class="btn sm" style="align-self:end">Update</button></form>
+ <h3 style="margin-top:14px;font-size:18px">Notes & passages</h3><ul class="list">${(x.notes||[]).map(n=>`<li><span class="grow note small">${n.page?`<b>p. ${h(n.page)}</b> `:''}${n.cfi?'<span class="tag a">highlight</span> ':''}${h(n.text)}</span><button class="x" data-a="bndel" data-b="${x.id}" data-id="${n.id}" aria-label="Delete">×</button></li>`).join('')||'<li class="empty small">No notes yet.</li>'}</ul>
  <form class="f" data-f="bnote" data-id="${x.id}" style="margin-top:8px"><label class="w">Passage or thought<textarea name="text" required maxlength="4000" style="min-height:64px"></textarea></label><label>Page<input name="page" type="number" min="0"></label><button class="btn sm">Save note</button></form></div>`}).join('')||'<p class="empty">Your shelf is empty.</p>'}</div>`)};
 
 V.videos=()=>{const due=videosDue(),later=S.videos.items.filter(v=>v.next>today()).sort((a,b)=>a.next<b.next?-1:1);
@@ -388,6 +388,71 @@ V.setup=()=>{const s=st(),c=s.city,sc=Sync.cfg||{},ago=t=>t?new Date(t).toLocale
  <div class="card"><h3>Currencies</h3><form class="f" data-f="cur"><label>Show totals in<select name="base">${opt(CURS,s.base)}</select></label>${CURS.map(k=>`<label>1 USD in ${k}<input name="r_${k}" type="number" step="0.0001" min="0" value="${num(s.rates[k])}" ${k==='USD'?'readonly':''}></label>`).join('')}<button class="btn">Save</button></form><p class="small mut">Update the TJS rate from time to time. AED is pegged at 3.6725.</p></div>
  </div>`)};
 
+
+/* ---------------- e-book reader (EPUB, PDF, TXT; files stay on this device) ---------------- */
+const loadScript=src=>new Promise((res,rej)=>{if(document.querySelector('script[data-src="'+src+'"]'))return res();const s=document.createElement('script');s.src=src;s.dataset.src=src;s.onload=res;s.onerror=()=>rej(new Error('Could not load the reader. Open Nur once with internet.'));document.head.append(s)});
+const bookPct=b=>b.pct!=null&&!(b.pages&&b.kind==='pdf')?num(b.pct):pct(num(b.current),num(b.pages));
+const kindOf=f=>{const n=(f.name||'').toLowerCase();if(n.endsWith('.epub')||f.type==='application/epub+zip')return'epub';if(n.endsWith('.pdf')||f.type==='application/pdf')return'pdf';if(n.endsWith('.txt')||f.type.startsWith('text/'))return'txt';return''};
+const Reader={have:new Set(),size:100,b:null,
+ async load(){this.have=new Set(await idb.get('bookfiles')||[]);this.size=num(await idb.get('readerSize'))||100},
+ async attach(id,file){const kind=kindOf(file);if(!kind)return toast('Please choose an EPUB, PDF or TXT file');
+  toast('Saving the book on this device…');const buf=await file.arrayBuffer();await idb.set('bf:'+id,{name:file.name,kind,buf});this.have.add(id);await idb.set('bookfiles',[...this.have]);
+  const b=S.books.items.find(x=>x.id===id);if(b){b.kind=kind;b.file=file.name;save('books')}return kind},
+ async addFromFile(file){const kind=kindOf(file);if(!kind)return toast('Please choose an EPUB, PDF or TXT file');
+  const id=uid();S.books.items.unshift({id,title:file.name.replace(/\.(epub|pdf|txt)$/i,'').replace(/[_-]+/g,' '),author:'',pages:0,current:0,status:'reading',notes:[],finished:'',autoTitle:true});
+  await this.attach(id,file);this.open(id)},
+ async drop(id){await idb.del('bf:'+id);this.have.delete(id);await idb.set('bookfiles',[...this.have])},
+ colors(){const cs=getComputedStyle(document.documentElement);return{bg:cs.getPropertyValue('--paper2').trim()||'#faf3e0',ink:cs.getPropertyValue('--ink').trim()||'#2a2014'}},
+ async open(id){const b=S.books.items.find(x=>x.id===id);if(!b)return;const f=await idb.get('bf:'+id);if(!f)return toast('Attach the book file on this device first');
+  this.close();this.b=b;this.kind=f.kind;this.sel=null;
+  const el=document.createElement('div');el.className='reader';el.setAttribute('role','dialog');el.setAttribute('aria-label','Reading '+b.title);
+  el.innerHTML='<div class="rbar"><button data-a="rclose" aria-label="Close reader">‹ Back</button><span class="rt"></span><button data-a="rsize" data-n="-10" aria-label="Smaller text">A−</button><button data-a="rsize" data-n="10" aria-label="Larger text">A+</button></div><div class="rbody" id="rbody"></div><div class="rnav"><button data-a="rprev" aria-label="Previous page">‹</button><span class="rp"></span><button class="rsave" data-a="rsave" hidden>Save passage</button><button data-a="rnext" aria-label="Next page">›</button></div>';
+  el.querySelector('.rt').textContent=b.title;document.body.append(el);document.body.style.overflow='hidden';this.el=el;this.body=el.querySelector('#rbody');
+  this.body.classList.add(f.kind);
+  try{if(f.kind==='epub')await this.epub(f.buf);else if(f.kind==='pdf')await this.pdfOpen(f.buf);else this.txt(f.buf)}catch(e){toast(e.message||'Could not open this book');console.error(e)}
+  this.swipe(this.body)},
+ close(){if(!this.el)return;try{this.rendition&&this.rendition.destroy();this.book&&this.book.destroy()}catch(e){}this.rendition=this.book=this.pdf=null;this.el.remove();this.el=null;document.body.style.overflow='';if(this.b){save('books')}this.b=null},
+ prog(t){const p=this.el&&this.el.querySelector('.rp');if(p)p.textContent=t},
+ persist(){clearTimeout(this.pt);this.pt=setTimeout(()=>{U.books=Date.now();cache();clearTimeout(syncT);syncT=setTimeout(()=>Sync.run(),3000)},600)},
+ showSave(){const b=this.el&&this.el.querySelector('.rsave');if(b)b.hidden=!this.sel},
+ savePassage(){if(!this.sel||!this.b)return;const b=this.b;b.notes=b.notes||[];b.notes.push({id:uid(),text:this.sel.text.slice(0,4000),page:this.sel.page||'',cfi:this.sel.cfi||'',date:today()});
+  if(this.sel.cfi&&this.rendition)try{this.rendition.annotations.highlight(this.sel.cfi,{},()=>{},'nur-hl',{fill:'#c9a443','fill-opacity':'0.35'})}catch(e){}
+  this.sel=null;this.showSave();try{(this.rendition?this.rendition.getContents()[0]?.window:window).getSelection().removeAllRanges()}catch(e){}U.books=Date.now();cache();toast('Passage saved to this book’s notes')},
+ move(d){if(this.kind==='epub'&&this.rendition)return d>0?this.rendition.next():this.rendition.prev();
+  if(this.kind==='pdf'&&this.pdf){const n=Math.min(this.pdf.numPages,Math.max(1,this.page+d));if(n!==this.page){this.page=n;this.pdfRender()}return}
+  if(this.kind==='txt')this.body.scrollBy({top:d*(this.body.clientHeight-60),behavior:'smooth'})},
+ async resize(d){this.size=Math.min(200,Math.max(60,this.size+d));await idb.set('readerSize',this.size);
+  if(this.rendition)this.rendition.themes.fontSize(this.size+'%');else if(this.kind==='pdf')this.pdfRender();else this.body.style.setProperty('--rs',this.size/100)},
+ swipe(el){let x0=null;el.addEventListener('touchstart',e=>{x0=e.changedTouches[0].clientX},{passive:true});el.addEventListener('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>60&&!String(getSelection())) this.move(dx<0?1:-1)},{passive:true})},
+ async epub(buf){await loadScript('jszip.min.js');await loadScript('epub.min.js');const b=this.b,book=ePub(buf);this.book=book;
+  const r=book.renderTo(this.body,{width:'100%',height:'100%',flow:'paginated',spread:'none',allowScriptedContent:false});this.rendition=r;
+  const c=this.colors();r.themes.default({body:{background:c.bg+' !important',color:c.ink+' !important','line-height':'1.6 !important'},'a':{color:'inherit !important'}});r.themes.fontSize(this.size+'%');
+  r.on('relocated',loc=>{if(!this.b)return;b.loc=loc.start.cfi;if(book.locations.length()){b.pct=Math.round(book.locations.percentageFromCfi(loc.start.cfi)*100);this.prog(b.pct+'%')}else this.prog('');this.persist()});
+  r.on('selected',(cfi,contents)=>{const t=String(contents.window.getSelection()).trim();this.sel=t?{text:t,cfi}:null;this.showSave()});
+  let x0=null;r.on('touchstart',e=>{x0=e.changedTouches[0].screenX});r.on('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].screenX-x0;x0=null;if(Math.abs(dx)>60)this.move(dx<0?1:-1)});
+  r.on('keyup',e=>{if(e.key==='ArrowRight')this.move(1);if(e.key==='ArrowLeft')this.move(-1)});
+  await r.display(b.loc||undefined);
+  for(const n of b.notes||[])if(n.cfi)try{r.annotations.highlight(n.cfi,{},()=>{},'nur-hl',{fill:'#c9a443','fill-opacity':'0.35'})}catch(e){}
+  book.loaded.metadata.then(m=>{if(b.autoTitle&&m&&m.title){b.title=m.title;b.author=m.creator||'';delete b.autoTitle;const t=this.el&&this.el.querySelector('.rt');if(t)t.textContent=b.title;this.persist()}}).catch(()=>{});
+  book.ready.then(()=>book.locations.generate(1200)).then(()=>{if(this.rendition&&b.loc){b.pct=Math.round(book.locations.percentageFromCfi(b.loc)*100);this.prog(b.pct+'%')}}).catch(()=>{})},
+ async pdfOpen(buf){await loadScript('pdf.min.js');pdfjsLib.GlobalWorkerOptions.workerSrc='pdf.worker.min.js';
+  this.pdf=await pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;const b=this.b;b.pages=this.pdf.numPages;b.kind='pdf';this.page=Math.min(this.pdf.numPages,Math.max(1,num(b.current)||1));await this.pdfRender()},
+ async pdfRender(){const pg=await this.pdf.getPage(this.page),W=Math.max(200,this.body.clientWidth-24),v0=pg.getViewport({scale:1}),scale=W/v0.width*(this.size/100),vp=pg.getViewport({scale}),dpr=devicePixelRatio||1;
+  const wrap=document.createElement('div');wrap.className='pdfpage';wrap.style.width=vp.width+'px';wrap.style.height=vp.height+'px';wrap.style.setProperty('--scale-factor',scale);
+  const cv=document.createElement('canvas');cv.width=Math.floor(vp.width*dpr);cv.height=Math.floor(vp.height*dpr);cv.style.width=vp.width+'px';cv.style.height=vp.height+'px';
+  const tl=document.createElement('div');tl.className='textLayer';wrap.append(cv,tl);this.body.replaceChildren(wrap);this.body.scrollTop=0;
+  await pg.render({canvasContext:cv.getContext('2d'),viewport:vp,transform:dpr!==1?[dpr,0,0,dpr,0,0]:null}).promise;
+  try{const tc=await pg.getTextContent();pdfjsLib.renderTextLayer({textContentSource:tc,container:tl,viewport:vp,textDivs:[]})}catch(e){}
+  const b=this.b;b.current=this.page;b.pct=Math.round(this.page/this.pdf.numPages*100);this.prog('Page '+this.page+' of '+this.pdf.numPages);this.persist()},
+ txt(buf){const t=new TextDecoder('utf-8').decode(buf);const frag=document.createDocumentFragment();for(const para of t.split(/\n\s*\n/)){const p=document.createElement('p');p.textContent=para.trim();frag.append(p)}
+  this.body.replaceChildren(frag);this.body.style.setProperty('--rs',this.size/100);const b=this.b;
+  requestAnimationFrame(()=>{this.body.scrollTop=num(b.pos)*(this.body.scrollHeight-this.body.clientHeight)});
+  this.body.addEventListener('scroll',()=>{const m=this.body.scrollHeight-this.body.clientHeight;b.pos=m>0?this.body.scrollTop/m:0;b.pct=Math.round(b.pos*100);this.prog(b.pct+'%');this.persist()},{passive:true})}
+};
+document.addEventListener('selectionchange',()=>{if(!Reader.el||Reader.kind==='epub')return;const s=getSelection(),t=String(s).trim();Reader.sel=t&&Reader.body.contains(s.anchorNode)?{text:t,page:Reader.kind==='pdf'?Reader.page:''}:null;Reader.showSave()});
+document.addEventListener('keydown',e=>{if(!Reader.el)return;if(e.key==='Escape')Reader.close();if(Reader.kind!=='epub'&&!/INPUT|TEXTAREA/.test(document.activeElement.tagName)){if(e.key==='ArrowRight')Reader.move(1);if(e.key==='ArrowLeft')Reader.move(-1)}});
+addEventListener('resize',()=>{if(Reader.el&&Reader.kind==='pdf'){clearTimeout(Reader.rt);Reader.rt=setTimeout(()=>Reader.pdfRender(),250)}});
+
 /* ---------------- render ---------------- */
 let pendingRender=false;
 function typing(){const a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#main').contains(a)&&a.type!=='file'}
@@ -410,6 +475,8 @@ const findT=id=>S.tasks.items.find(t=>t.id===id);
 const busy=async(btn,fn)=>{if(btn){btn.disabled=true}try{await fn()}catch(e){toast(e.message||'Something went wrong')}finally{if(btn)btn.disabled=false}};
 const A={
  go(d){location.hash='#'+d.v},
+ ropen(d){Reader.open(d.id)},rclose(){Reader.close()},rprev(){Reader.move(-1)},rnext(){Reader.move(1)},rsave(){Reader.savePassage()},rsize(d){Reader.resize(num(d.n))},
+ async rdrop(d){await Reader.drop(d.id);toast('File removed from this device. Notes are kept.');render()},
  tdone(d){const t=findT(d.id);if(!t)return;t.done=t.done||{};const k=t.repeat==='once'?t.date:today();if(t.done[k])delete t.done[k];else t.done[k]=1;save('tasks')},
  tdel(d){del('tasks',()=>S.tasks.items=S.tasks.items.filter(t=>t.id!==d.id),'Task')},
  tmove(d){const t=findT(d.id);if(t){t.date=today();save('tasks')}},
@@ -435,7 +502,7 @@ const A={
  gdone(d){const g=S.goals.items.find(g=>g.id===d.id);if(g){g.done=!g.done;save('goals')}},
  step(d){const g=S.goals.items.find(g=>g.id===d.g),s=g?.steps.find(s=>s.id===d.id);if(s){s.done=!s.done;g.done=g.steps.every(x=>x.done);save('goals')}},
  sdelstep(d){const g=S.goals.items.find(g=>g.id===d.g);if(g){g.steps=g.steps.filter(s=>s.id!==d.id);save('goals')}},
- bdel(d){del('books',()=>S.books.items=S.books.items.filter(b=>b.id!==d.id),'Book')},
+ bdel(d){Reader.drop(d.id);del('books',()=>S.books.items=S.books.items.filter(b=>b.id!==d.id),'Book')},
  bndel(d){const b=S.books.items.find(b=>b.id===d.b);if(b)del('books',()=>b.notes=b.notes.filter(n=>n.id!==d.id),'Note')},
  vdone(d){const v=S.videos.items.find(v=>v.id===d.id);if(!v)return;v.reviews=num(v.reviews)+1;v.level=Math.min(IVL.length-1,num(v.level)+(v.reviews>1?1:0));v.next=addDays(today(),IVL[v.level]);v.last=today();save('videos');toast('Next review '+fdate(v.next))},
  vskip(d){const v=S.videos.items.find(v=>v.id===d.id);if(v){v.next=addDays(today(),1);save('videos')}},
@@ -482,6 +549,8 @@ const F={
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const f=A[b.dataset.a];if(f){e.preventDefault();f(b.dataset,b)}});
 document.addEventListener('submit',e=>{const f=e.target.closest('form[data-f]');if(!f)return;e.preventDefault();const fn=F[f.dataset.f];if(fn)fn(Object.fromEntries(new FormData(f)),f)});
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset.c==='bstatus'){const b=S.books.items.find(b=>b.id===el.dataset.id);if(b){b.status=el.value;if(el.value==='done'&&!b.finished)b.finished=today();save('books')}}
+ if(el.dataset.c==='bknew'&&el.files[0]){Reader.addFromFile(el.files[0]).catch(e=>toast(e.message))}
+ if(el.dataset.c==='bkfile'&&el.files[0]){Reader.attach(el.dataset.id,el.files[0]).then(k=>{if(k){render();Reader.open(el.dataset.id)}}).catch(e=>toast(e.message))}
  if(el.dataset.c==='txtype'){const c=$('#txcat');if(c)c.innerHTML=el.value==='income'?opt(st().sources.concat(['Bonus','Gift','Other income'])):opt(CATS,'Food')}});
 
 /* ---------------- PIN lock ---------------- */
@@ -495,7 +564,7 @@ function checkLock(){if(!st().pin||unlocked()||$('.lock'))return;const o=documen
 /* ---------------- start ---------------- */
 (async()=>{
  applyLoaded(await idb.get('state'));
- await Promise.all([Sync.load(),Backup.load(),Notify.load()]);
+ await Promise.all([Sync.load(),Backup.load(),Notify.load(),Reader.load()]);
  route();checkLock();Notify.plan();Sync.run();
  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
  setInterval(()=>{if(!typing()&&(ui.view==='home'||ui.view==='prayer'))render()},60000);

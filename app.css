@@ -172,3 +172,27 @@ ol.steps{padding-left:20px}ol.steps li{margin:6px 0}
  .band{border-radius:18px;grid-template-columns:28px minmax(0,1fr) 28px;padding:8px 10px}.band .orn{width:28px;height:28px}
 }
 @media(prefers-reduced-motion:no-preference){.counter button{transition:transform .08s}}
+
+/* ---------- e-book reader ---------- */
+.reader{position:fixed;inset:0;z-index:60;background:var(--paper);display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.rbar,.rnav{display:flex;align-items:center;gap:8px;padding:8px 12px;background:var(--green);color:#f3e8cc;border-bottom:2px solid var(--gold2)}
+.rnav{border-bottom:0;border-top:2px solid var(--gold2);padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+.rbar .rt{flex:1;font-family:Cormorant,serif;font-size:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rbar button,.rnav button{background:#ffffff1a;border:1px solid #c9a44366;color:#f3e8cc;border-radius:10px;min-height:40px;min-width:44px;padding:4px 12px;font-weight:700;cursor:pointer}
+.rnav .rsave{background:var(--gold2);color:#1d1606;border-color:var(--gold2)}
+.rnav .rp{flex:1;text-align:center;font-size:13px;opacity:.9}
+.rbody{position:relative;overflow:auto;padding:12px;max-width:900px;width:100%;margin:0 auto}
+.rbody.epub{overflow:hidden;padding:8px 4px}
+.rbody.txt{font-family:Georgia,'Amiri',serif;line-height:1.75;font-size:calc(19px * var(--rs,1));padding:20px clamp(16px,5vw,48px)}
+.rbody.txt p{margin:0 0 1em}
+.pdfpage{position:relative;margin:0 auto;box-shadow:0 2px 14px #0003;background:#fff}
+.pdfpage canvas{display:block}
+.textLayer{position:absolute;text-align:initial;inset:0;overflow:hidden;opacity:1;line-height:1;text-size-adjust:none;forced-color-adjust:none;transform-origin:0 0;z-index:2}
+.textLayer :is(span,br){color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%}
+.textLayer span.markedContent{top:0;height:0}
+.textLayer ::selection{background:rgba(201,164,67,.45)}
+.textLayer br::selection{background:transparent}
+.textLayer .endOfContent{display:block;position:absolute;inset:100% 0 0;z-index:-1;cursor:default;user-select:none}
+.textLayer .endOfContent.active{top:0}
+.filebtn{position:relative;overflow:hidden;display:inline-flex;align-items:center;justify-content:center}
+.filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer;min-height:0}
