@@ -349,3 +349,34 @@ input[type=range].seek{width:100%;min-height:24px;padding:0;accent-color:var(--g
 @media(max-width:860px){.aybar{bottom:150px}}
 :root[data-theme=dark] .btn.ghost{color:var(--ink)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .btn.ghost{color:var(--ink)}}
+
+/* ---------- Work v2 ---------- */
+.wtabs{margin:0 0 16px;background:var(--paper);border:1px solid var(--line);overflow-x:auto;flex-wrap:nowrap}
+.wtabs button{color:var(--ink);min-height:42px;white-space:nowrap;padding:0 14px;font-size:14px;flex:1 0 auto}
+.wtabs button.on{background:var(--green2);color:var(--btnink)!important}
+.kpis{grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:10px}
+.kpi{text-align:left;cursor:pointer;font:inherit;color:var(--ink);width:100%}
+.kpi:hover{border-color:var(--green2)}
+.kpi .big{font-size:clamp(22px,3vw,28px)}
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.grid3>div{background:var(--greens);border-radius:10px;padding:8px 10px;display:grid}
+.grid3 b{font-size:18px}
+.wmo summary{list-style:none;cursor:pointer;text-align:center}
+.wmo summary::-webkit-details-marker{display:none}
+main{padding-bottom:170px}
+.kpis{grid-template-columns:repeat(auto-fill,minmax(min(100%,135px),1fr))}
+nav a.navplus{display:none}
+@media(max-width:860px){.fab{display:none}nav a.navplus{display:flex}nav a.navplus .ar{font-size:22px;color:var(--gold2);font-family:Manrope,sans-serif;font-weight:800}}
+:root[data-look=modern] nav a.navplus .ar{display:block}
+:root[data-look=modern] nav a.navplus{gap:0}:root[data-look=modern] nav a.navplus .ar{line-height:1;font-size:20px;margin-bottom:-2px}
+
+/* ---------- layout polish: centre content, use wide screens, tablets ---------- */
+main{margin-inline:auto}
+.app.closed main{max-width:1320px}
+@media(min-width:1600px){main{max-width:1360px}.app.closed main{max-width:1480px}.grid{grid-template-columns:repeat(auto-fill,minmax(320px,1fr))}}
+@media(min-width:861px) and (max-width:1180px){nav{width:200px}.app{grid-template-columns:200px minmax(0,1fr)}.app.closed{grid-template-columns:minmax(0,1fr)}nav a{padding:8px 10px;font-size:15px}}
+@media(min-width:600px) and (max-width:860px){main{padding-left:24px;padding-right:24px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:380px){.pr b{font-size:12px}.pr span{font-size:11px}.band .t h1{font-size:20px}}
+.wtabs{scrollbar-width:none}.wtabs::-webkit-scrollbar{display:none}
+img,svg,video,canvas{max-width:100%}
+nav{overflow-y:auto}
