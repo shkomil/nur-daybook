@@ -68,6 +68,12 @@ async function deriveKey(pass,saltB64){const base=await crypto.subtle.importKey(
 async function seal(key,text){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:'AES-GCM',iv},key,enc.encode(text));const out=new Uint8Array(12+ct.byteLength);out.set(iv);out.set(new Uint8Array(ct),12);return toB64(out)}
 async function open_(key,b64){const b=fromB64(b64);const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12));return dec.decode(pt)}
 
+/* ---------------- merge two copies of a section (used when two devices changed the same part) ---------------- */
+function mergeData(r,l){if(l===undefined)return r;if(r===undefined)return l;
+ if(Array.isArray(r)&&Array.isArray(l)){const isObj=a=>a.every(x=>x&&typeof x==='object'&&'id'in x);if(isObj(r)&&isObj(l)){const m=new Map();for(const x of r)m.set(x.id,x);for(const x of l)m.set(x.id,m.has(x.id)?mergeData(m.get(x.id),x):x);const ids=new Set(l.map(x=>x.id));return[...l.map(x=>m.get(x.id)),...r.filter(x=>!ids.has(x.id))]}
+  if(r.every(x=>typeof x!=='object')&&l.every(x=>typeof x!=='object'))return[...new Set([...r,...l])];return l}
+ if(r&&l&&typeof r==='object'&&typeof l==='object'){const o={...r};for(const k of Object.keys(l))o[k]=mergeData(r[k],l[k]);return o}
+ return l}
 /* ---------------- Supabase sync (REST, no library) ---------------- */
 const Sync={cfg:null,key:null,busy:false,last:0,
  async load(){this.cfg=await idb.get('sync')||null;this.key=await idb.get('ckey')||null;this.status()},
@@ -87,21 +93,30 @@ const Sync={cfg:null,key:null,busy:false,last:0,
   else{const salt=toB64(crypto.getRandomValues(new Uint8Array(16)));key=await deriveKey(pass,salt);meta={salt,check:await seal(key,'nur-ok'),v:1};
    await this.rest('hub?on_conflict=user_id,section',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify([{user_id:this.cfg.uid,section:'_meta',payload:JSON.stringify(meta),updated:Date.now()}])})}
   this.key=key;await idb.set('ckey',key);this.status();await this.run(true)},
- async signOut(){this.cfg=null;this.key=null;await idb.del('sync');await idb.del('ckey');this.status()},
- async run(force){if(!this.ready()||this.busy||!navigator.onLine){this.status();return}this.busy=true;setSync('busy','Syncing…');let changed=false;
-  try{const rows=await this.rest('hub?select=section,payload,updated');const remote={};for(const r of rows||[])remote[r.section]=r;
+ async signOut(){this.cfg=null;this.key=null;this.base={};await idb.del('sync');await idb.del('ckey');await idb.del('syncBase');this.status()},
+ async run(force){if(!this.ready()||!navigator.onLine){this.status();return}if(this.busy){this.again=true;return}this.busy=true;setSync('busy','Syncing…');let changed=false;
+  try{this.base=this.base||(await idb.get('syncBase'))||{};const rows=await this.rest('hub?select=section,payload,updated');const remote={};for(const r of rows||[])remote[r.section]=r;
    const up=[];
-   for(const s of SECS){const r=remote[s],ru=r?num(r.updated):0;
-    if(r&&ru>U[s]){try{S[s]=Object.assign(clone(DEF[s]),JSON.parse(await open_(this.key,r.payload)));U[s]=ru;changed=true}catch(e){throw new Error('Could not unlock synced data — check the passphrase.')}}
-    else if(U[s]>ru){up.push({user_id:this.cfg.uid,section:s,payload:await seal(this.key,JSON.stringify(S[s])),updated:U[s]})}}
-   if(up.length)await this.rest('hub?on_conflict=user_id,section',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(up)});
-   this.last=Date.now();this.busy=false;this.status();
+   for(const s of SECS){const r=remote[s],ru=r?num(r.updated):0,b=num(this.base[s]),locCh=U[s]>b,remCh=ru>b;
+    let rd=null;if(r&&remCh){try{rd=JSON.parse(await open_(this.key,r.payload))}catch(e){throw new Error('Could not unlock synced data — check the passphrase.')}}
+    if(rd&&!locCh){S[s]=Object.assign(clone(DEF[s]),rd);U[s]=ru;this.base[s]=ru;changed=true}
+    else if(rd&&locCh){S[s]=Object.assign(clone(DEF[s]),mergeData(rd,S[s]));U[s]=Math.max(Date.now(),ru+1);changed=true;up.push({user_id:this.cfg.uid,section:s,payload:await seal(this.key,JSON.stringify(S[s])),updated:U[s]})}
+    else if(locCh&&U[s]>ru){up.push({user_id:this.cfg.uid,section:s,payload:await seal(this.key,JSON.stringify(S[s])),updated:U[s]})}
+    else if(ru&&!remCh)this.base[s]=Math.max(b,ru)}
+   if(up.length){await this.rest('hub?on_conflict=user_id,section',{method:'POST',headers:{Prefer:'resolution=merge-duplicates'},body:JSON.stringify(up)});for(const x of up)this.base[x.section]=x.updated}
+   await idb.set('syncBase',this.base);this.last=Date.now();this.busy=false;this.status();
    if(changed){cache();if(typing())pendingRender=true;else render();checkLock();Notify.plan()}
-  }catch(e){this.busy=false;setSync('bad',navigator.onLine?'Sync problem: '+e.message:'Offline — saved on this device')}}
+   if(this.again){this.again=false;setTimeout(()=>this.run(),300)}
+  }catch(e){this.busy=false;if(/refresh|JWT|token|401|Invalid/i.test(e.message||'')){setSync('bad','Please sign in again (Settings)')}else setSync('bad',navigator.onLine?'Sync problem: '+e.message:'Offline — saved on this device')}},
+ async push(){/* fast save when the app is hidden or closed */if(!this.ready()||!navigator.onLine)return;try{const base=this.base||{},up=[];for(const s of SECS)if(U[s]>num(base[s]))up.push({user_id:this.cfg.uid,section:s,payload:await seal(this.key,JSON.stringify(S[s])),updated:U[s]});
+  if(!up.length)return;const t=await this.token();fetch(this.base_()+'/rest/v1/hub?on_conflict=user_id,section',{method:'POST',keepalive:true,headers:{apikey:this.cfg.anon,Authorization:'Bearer '+t,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates'},body:JSON.stringify(up)}).then(r=>{if(r.ok){for(const x of up)base[x.section]=x.updated;idb.set('syncBase',base)}}).catch(()=>{})}catch(e){}},
+ base_(){return this.cfg.url.replace(/\/+$/,'')}
 };
 addEventListener('online',()=>Sync.run());addEventListener('offline',()=>Sync.status());
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')Sync.run()});
-setInterval(()=>Sync.run(),90000);
+setInterval(()=>{if(document.visibilityState==='visible')Sync.run()},45000);
+addEventListener('pagehide',()=>Sync.push());
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')Sync.push()});
 const SB_DEFAULT={url:'https://mpeteeaomdjapddlkuhf.supabase.co',anon:'sb_publishable_FJmgiD_oBAwqeNgespSJ_w_Bt2iiAqC'};
 const SQL=`create table if not exists public.hub (
   user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
@@ -249,6 +264,7 @@ V.home=()=>{const n=new Date(),name=st().name,np=nextPrayer(),tt=todays(),dn=tt.
  (bud&&bp>=80?`<div class="alert ${bp>=100?'r':''}"><b>Budget ${bp>=100?'exceeded':'almost used'}</b><span>${money(ms.exp)} of ${money(bud)} spent this month</span></div>`:'')+
  (fri?`<div class="alert"><b>Jumuʿah</b><span class="grow">A blessed day for sadaqah, Surah Al-Kahf and sending salawat upon the Prophet ﷺ.</span><a class="btn sm" href="#money">Log sadaqah</a></div>`:'')+
  (bkOld&&!(Backup.handle&&Backup.perm==='granted')?`<div class="alert"><b>Backup</b><span class="grow">No backup file in the last 7 days.</span><button class="btn sm" data-a="bk">Download backup</button></div>`:'')+
+ (!Sync.ready()?`<div class="alert"><b>☁ Sync is off on this device</b><span class="grow">${Sync.cfg&&Sync.cfg.refresh?'Enter your passphrase to finish.':'Sign in once so this device saves online too.'}</span><a class="btn sm" href="#setup" data-a="gosync">Sign in</a></div>`:'')+
  (installEvt&&!standalone()?`<div class="alert"><b>Install Nur</b><span class="grow">Put it on your home screen so it opens like an app and works offline.</span><button class="btn sm" data-a="install">Install</button></div>`:'')+
  scoreCard()+verse('Ayah of the day',pick(C.ayat))+
  `<div class="g2" style="margin:22px 0 16px">${verse('Hadith of the day',pick(C.hadith,3))}
@@ -361,7 +377,7 @@ V.notes=()=>{const tags=[...new Set(S.notes.items.flatMap(n=>n.tags||[]))].sort(
  <div class="g2" id="nl">${notesList()}</div>`)};
 
 V.setup=()=>{const s=st(),c=s.city,sc=Sync.cfg||{},ago=t=>t?new Date(t).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'never';
- const syncCard=!sc.refresh?`<form class="f" data-f="sbin"><label class="w">Supabase project URL<input name="url" type="url" required placeholder="https://xxxx.supabase.co" value="${h(sc.url||SB_DEFAULT.url)}"></label><label class="w">Anon public key<input name="anon" required value="${h(sc.anon||SB_DEFAULT.anon)}" autocomplete="off"></label><label>Email<input name="email" type="email" required value="${h(sc.email||'')}" autocomplete="username"></label><label>Password<input name="pw" type="password" required minlength="8" autocomplete="current-password"></label><input type="hidden" name="mode" value="in"><button class="btn" data-a="mode" data-v="in">Sign in</button><button class="btn ghost" data-a="mode" data-v="up">Create account</button></form>
+ const syncCard=!sc.refresh?`<p class="small" style="margin-top:0">Sign in once on each device (and once inside the installed app). After that Nur stays signed in and syncs by itself.</p><form class="f" data-f="sbin"><label>Email<input name="email" type="email" required value="${h(sc.email||'')}" autocomplete="username"></label><label>Password<input name="pw" type="password" required minlength="8" autocomplete="current-password"></label><label class="w">Encryption passphrase<input name="pass" type="password" minlength="10" autocomplete="current-password" placeholder="The passphrase you wrote down"></label><details class="w"><summary class="small mut">Server details (already filled in)</summary><label class="w">Supabase project URL<input name="url" type="url" required value="${h(sc.url||SB_DEFAULT.url)}"></label><label class="w">Anon public key<input name="anon" required value="${h(sc.anon||SB_DEFAULT.anon)}" autocomplete="off"></label></details><input type="hidden" name="mode" value="in"><button class="btn" data-a="mode" data-v="in">Sign in & sync</button><button class="btn ghost" data-a="mode" data-v="up">Create account</button></form>
   <details style="margin-top:12px"><summary><b>How to set up Supabase (5 minutes, free)</b></summary><ol class="steps small"><li>Go to <b>supabase.com</b>, sign up for free and click <b>New project</b>. Pick a strong database password and the region closest to you.</li><li>In the project open <b>SQL Editor</b>, paste the code below and press <b>Run</b>.</li><li>Open <b>Project Settings → API</b> (or <b>Data API</b>). Copy the <b>Project URL</b> and the <b>anon public</b> key into the fields above.</li><li>Choose an email and password, press <b>Create account</b>, confirm the email Supabase sends, then press <b>Sign in</b>.</li><li>Set your passphrase. Use the same URL, key, email, password and passphrase on your other devices.</li></ol><pre id="sql">${h(SQL)}</pre><button class="btn sm ghost" data-a="copysql">Copy SQL</button></details>`
  :!Sync.key?`<p class="small">Signed in as <b>${h(sc.email)}</b>. Now enter your <b>encryption passphrase</b>. Your data is locked with it before it leaves this device. On your first device you are creating it, so write it down somewhere safe: <b>if it is lost, synced data cannot be recovered</b> (your device copy and backup files still work).</p><form class="f" data-f="sbpass"><label class="w">Passphrase (at least 10 characters)<input name="p" type="password" required minlength="10" autocomplete="new-password"></label><button class="btn">Unlock sync</button></form><button class="btn sm ghost" style="margin-top:10px" data-a="sbout">Sign out</button>`
  :`<p class="small">Signed in as <b>${h(sc.email)}</b>. Encrypted on this device before upload. Last sync: <b>${h(ago(Sync.last))}</b>.</p><div class="row"><button class="btn" data-a="sbnow">Sync now</button><button class="btn ghost" data-a="sbout">Sign out on this device</button></div>`;
@@ -374,7 +390,7 @@ V.setup=()=>{const s=st(),c=s.city,sc=Sync.cfg||{},ago=t=>t?new Date(t).toLocale
   <div class="row"><button class="btn" data-a="bk">Download backup</button>${Sync.key?'<button class="btn ghost" data-a="bkenc">Download locked backup</button>':''}</div>
   ${Backup.supported()?`<p class="small" style="margin-top:14px"><b>Automatic backup file</b> (laptop): Nur keeps one file on your computer up to date after every change.${Backup.handle?` Last written: <b>${h(ago(Backup.autoAt))}</b>.`:''}</p><div class="row">${!Backup.handle?'<button class="btn ghost" data-a="bkpick">Choose backup file</button>':Backup.perm!=='granted'?'<button class="btn gold" data-a="bkallow">Allow auto-backup</button><button class="btn ghost sm" data-a="bkpick">Change file</button>':'<span class="tag t">On</span><button class="btn ghost sm" data-a="bkpick">Change file</button>'}</div>`:'<p class="small mut" style="margin-top:12px">Automatic backup files work in Chrome or Edge on a laptop. On the phone, use Download backup and save it to Files or Google Drive.</p>'}
   <form class="f" data-f="restore" style="margin-top:14px"><label class="w">Restore from a backup file<input type="file" name="file" accept=".json,application/json" required></label><button class="btn ghost">Restore</button></form></div>
- <div class="card"><h3>You</h3><form class="f" data-f="prof"><label class="w">Your name<input name="name" value="${h(s.name)}" maxlength="60"></label><label>Sadaqah goal (% of income)<input name="sadaqahPct" type="number" min="0" step="0.5" value="${num(s.sadaqahPct)}"></label><label>Books per year<input name="readTarget" type="number" min="0" value="${num(s.readTarget)}"></label><label>Quran pages per day<input name="quranTarget" type="number" min="0" value="${num(s.quranTarget)}"></label><label>Reminders before sections<select name="gate">${opt([['always','Every time I open a section'],['daily','Once a day'],['off','Off']],s.gate||'always')}</select></label><button class="btn">Save</button></form></div>
+ <div class="card"><h3>You</h3><form class="f" data-f="prof"><label class="w">Your name<input name="name" value="${h(s.name)}" maxlength="60"></label><label>Sadaqah goal (% of income)<input name="sadaqahPct" type="number" min="0" step="0.5" value="${num(s.sadaqahPct)}"></label><label>Books per year<input name="readTarget" type="number" min="0" value="${num(s.readTarget)}"></label><label>Quran pages per day<input name="quranTarget" type="number" min="0" value="${num(s.quranTarget)}"></label><label>Celebrations<select name="celebrate">${opt([['on','On — confetti when I finish'],['off','Off']],s.celebrate===false?'off':'on')}</select></label><label>Reminders before sections<select name="gate">${opt([['always','Every time I open a section'],['daily','Once a day'],['off','Off']],s.gate||'always')}</select></label><button class="btn">Save</button></form></div>
  <div class="card"><h3>PIN lock</h3><p class="small mut">${s.pin?'A PIN is set. Nur asks for it each time it opens.':'Add a 4–8 digit PIN so Nur asks for it every time it opens.'}</p><form class="f" data-f="pin"><label>New PIN<input name="p1" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><label>Repeat PIN<input name="p2" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><button class="btn">${s.pin?'Change PIN':'Set PIN'}</button></form>${s.pin?'<button class="btn ghost sm" style="margin-top:10px" data-a="pinoff">Remove PIN</button>':''}
   <h3 style="margin-top:18px">Reminders</h3><p class="small mut">Prayer times, morning and evening adhkar, task times and an istighfar nudge at 8 PM. They work while Nur is open or running in the background; fully closed-app reminders come with the Android/iOS version.</p>${Notify.on?'<span class="tag t">On</span> <button class="btn sm ghost" data-a="noff">Turn off</button>':'<button class="btn sm" data-a="non">Turn on reminders</button>'}
   ${installEvt&&!standalone()?'<h3 style="margin-top:18px">Install</h3><button class="btn gold" data-a="install">Install Nur on this device</button>':!standalone()?'<p class="small mut" style="margin-top:14px"><b>Install:</b> on iPhone, tap Share → Add to Home Screen. On Android or a laptop, use the browser menu → Install app.</p>':''}</div>
@@ -811,6 +827,7 @@ V.review=()=>{const ws=ui.wk||weekStart(today()),days=[...Array(7)].map((_,i)=>a
  return frame(band('المُحَاسَبَة','Weekly review',`${h(fdate(days[0]))} – ${h(fdate(days[6]))}`)+
  `<div class="row" style="justify-content:center;margin-bottom:14px"><button class="btn sm ghost" data-a="wkp" aria-label="Previous week">‹ Previous</button><button class="btn sm ghost" data-a="wkt">This week</button><button class="btn sm ghost" data-a="wkn" aria-label="Next week">Next ›</button></div>
  <div class="grid">${stat('Average Nur score',avgScore,'out of 100')}${stat('Prayers',pr+' / 35',Math.round(pr/35*100)+'%')}${stat('Adhkar sessions',adh+' / 14')}${stat('Istighfar',ist)}${stat('Quran pages',qp,'target '+num(st().quranTarget)*7)}${stat('Habits kept',hb+'%')}${stat('Tasks done',tdone+wdone,'daily '+tdone+' · work '+wdone)}${stat('Spent',money(spent))}</div>
+ <div class="card" style="margin-top:16px"><h3>Your year of Nur</h3>${heatmap(innerWidth<600?20:52)}</div>
  <div class="card" style="margin-top:16px"><h3>Habits this week</h3><div class="scroll"><table class="wk"><thead><tr><th></th>${days.map(d=>`<th style="text-align:center">${h(parseD(d).toLocaleDateString('en-GB',{weekday:'short'}))}</th>`).join('')}</tr></thead><tbody>
  ${L.map(x=>`<tr><td>${h(x.name)}</td>${days.map(d=>`<td><span class="hdot ${habitDone(x,d)?'on':''} ${d>today()?'fut':''}"></span></td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
  <div class="card" style="margin-top:16px"><h3>Evening reviews</h3>${days.map(d=>{const m=(S.daily.muhasaba||{})[d];return m&&(m.shukr||m.improve)?`<div class="mrev"><b>${h(fdate(d))}</b> ${m.rate?['😞','😐','🙂','😊','🤲'][num(m.rate)-1]:''}${m.shukr?`<p><span class="tag t">Alhamdulillah</span> ${h(m.shukr)}</p>`:''}${m.improve?`<p><span class="tag a">Better</span> ${h(m.improve)}</p>`:''}${m.tomorrow?`<p class="mut small">Intention: ${h(m.tomorrow)}</p>`:''}</div>`:''}).join('')||'<p class="empty">No evening reviews this week. Write one on the Today page.</p>'}</div>
@@ -863,7 +880,7 @@ function nurScore(d=today()){const pr=pcount(d)*8,am=habitDone({auto:'adhm'},d)?
 function scoreCard(){const s=nurScore(),R=40,Cc=2*Math.PI*R,days=[...Array(7)].map((_,i)=>addDays(today(),i-6)),word=s.total>=85?'Excellent — alhamdulillah':s.total>=60?'Good — keep going':s.total>=30?'Keep striving':'A new chance — begin now';
  return`<div class="card gold score"><div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="var(--line)" stroke-width="8"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="var(--green2)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(Cc*s.total/100).toFixed(1)} ${Cc.toFixed(1)}" transform="rotate(-90 50 50)"/></svg><div><b>${s.total}</b><span>Nur score</span></div></div>
  <div class="grow"><h3 style="margin-bottom:4px">${word}</h3><div class="sparts">${s.parts.map(([l,v,m])=>`<span class="tag ${v>=m?'t':''}">${l} ${v}/${m}</span>`).join('')}</div>
- <div class="spark" aria-label="Last 7 days">${days.map(d=>{const v=nurScore(d).total;return`<i style="height:${Math.max(4,v)}%" title="${d}: ${v}"></i>`}).join('')}</div><div class="mut small">Last 7 days</div></div></div>`}
+ <div class="spark" aria-label="Last 7 days">${days.map(d=>{const v=nurScore(d).total;return`<i style="height:${Math.max(4,v)}%" title="${d}: ${v}"></i>`}).join('')}</div><div class="mut small">Last 7 days</div></div><div class="hmwrap"><b class="small">Your consistency</b>${heatmap(innerWidth<600?14:20)}</div></div>`}
 
 /* ---------- Focus timer & work hours ---------- */
 const FT={st:null,iv:null,
@@ -875,7 +892,7 @@ const FT={st:null,iv:null,
  tick(){const s=this.st;if(!s){this.bar();return}const l=this.left();if(l<=0&&!s.pauseAt)return this.finish();this.bar()},
  pause(){const s=this.st;if(!s)return;if(s.pauseAt){s.paused+=Date.now()-s.pauseAt;s.pauseAt=0}else s.pauseAt=Date.now();this.persist();this.bar()},
  stop(save){const s=this.st;if(!s)return;if(save&&s.mode==='focus'){const m=Math.round((s.min*60000-this.left())/60000);if(m>=1)this.log(m)}this.st=null;this.persist();clearInterval(this.iv);this.bar();render()},
- finish(){const s=this.st;clearInterval(this.iv);if(s.mode==='focus'){this.log(s.min);Notify.show('Focus done — '+s.min+' min','Alhamdulillah. Take a short break.');try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}toast('Focus session done: '+s.min+' min logged');this.st={start:Date.now(),min:5,mode:'break',paused:0,pauseAt:0,title:'Break'};this.persist();this.run()}else{Notify.show('Break over','Back to work with Bismillah.');this.st=null;this.persist();this.bar()}render()},
+ finish(){const s=this.st;clearInterval(this.iv);if(s.mode==='focus'){this.log(s.min);Notify.show('Focus done — '+s.min+' min','Alhamdulillah. Take a short break.');try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}toast('Focus session done: '+s.min+' min logged');celebrate();this.st={start:Date.now(),min:5,mode:'break',paused:0,pauseAt:0,title:'Break'};this.persist();this.run()}else{Notify.show('Break over','Back to work with Bismillah.');this.st=null;this.persist();this.bar()}render()},
  log(m){const w=S.work;w.hours=w.hours||[];const s=this.st||{};w.hours.push({id:uid(),date:today(),min:m,space:s.space||'',task:s.title||'',tid:s.tid||''});save('work')},
  bar(){let b=$('#ftbar');const s=this.st;if(!s){b&&b.remove();return}if(!b){b=document.createElement('div');b.id='ftbar';b.className='ftbar';document.body.append(b)}
   const l=Math.ceil(this.left()/1000),mm=Math.floor(l/60),ss=String(l%60).padStart(2,'0');
@@ -949,6 +966,18 @@ const VN={rec:null,chunks:[],url:{},
   const ta=document.querySelector('form[data-f=note] textarea[name=body]');r.onresult=e=>{const t=[...e.results].map(x=>x[0].transcript).join(' ');if(ta){ta.value=(ta.value?ta.value+' ':'')+t;ta.focus()}};r.onerror=()=>toast('Could not hear — try again');r.onend=()=>{const b=$('#dictbtn');if(b)b.textContent='🗣 Dictate'};r.start();const b=$('#dictbtn');if(b)b.textContent='Listening…'}
 };
 
+
+/* ---------------- delight: celebrations & year heatmap ---------------- */
+function celebrate(msg){if(st().celebrate===false)return;if(msg)toast(msg);if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const cv=document.createElement('canvas');cv.className='confetti';cv.width=innerWidth*devicePixelRatio;cv.height=innerHeight*devicePixelRatio;document.body.append(cv);const x=cv.getContext('2d');x.scale(devicePixelRatio,devicePixelRatio);
+ const cs=getComputedStyle(document.documentElement),cols=['--green2','--gold2','--gold','--green'].map(v=>cs.getPropertyValue(v).trim()||'#c9a443').concat(['#ffffff']);
+ const P=[...Array(120)].map(()=>({x:innerWidth/2+(Math.random()-.5)*120,y:innerHeight*.35,vx:(Math.random()-.5)*12,vy:-Math.random()*11-4,r:Math.random()*6+3,c:cols[Math.random()*cols.length|0],a:Math.random()*6,s:Math.random()<.35}));
+ let t=0;(function f(){x.clearRect(0,0,innerWidth,innerHeight);for(const p of P){p.vy+=.32;p.vx*=.99;p.x+=p.vx;p.y+=p.vy;p.a+=.15;x.save();x.translate(p.x,p.y);x.rotate(p.a);x.fillStyle=p.c;if(p.s){x.beginPath();for(let i=0;i<8;i++){const R=i%2?p.r*.45:p.r;x.lineTo(Math.cos(i*Math.PI/4)*R,Math.sin(i*Math.PI/4)*R)}x.fill()}else x.fillRect(-p.r/2,-p.r/4,p.r,p.r/2);x.restore()}
+  if(++t<110)requestAnimationFrame(f);else cv.remove()})()}
+function heatmap(weeks=18){const end=today(),start=addDays(weekStart(end),-(weeks-1)*7),cols=[];
+ for(let w=0;w<weeks;w++){const cells=[];for(let d=0;d<7;d++){const ds=addDays(start,w*7+d);if(ds>end){cells.push('<i class="hm fut"></i>');continue}const v=nurScore(ds).total,lv=v>=85?4:v>=60?3:v>=30?2:v>0?1:0;cells.push(`<i class="hm l${lv}" title="${ds}: ${v}"></i>`)}cols.push(`<div class="hmc">${cells.join('')}</div>`)}
+ return`<div class="hmap" aria-label="Nur score heatmap">${cols.join('')}</div><div class="row between small mut" style="margin-top:6px"><span>${h(fdate(start))}</span><span class="hmleg">Less <i class="hm l0"></i><i class="hm l1"></i><i class="hm l2"></i><i class="hm l3"></i><i class="hm l4"></i> More</span><span>Today</span></div>`}
+
 /* ---------------- look switch & menu ---------------- */
 const styleSwitch=()=>{const s=st();return`<b>Design</b><div class="seg" role="group" aria-label="Design"><button data-a="look" data-k="style" data-v="mushaf" class="${s.style!=='blue'?'on':''}">Mushaf</button><button data-a="look" data-k="style" data-v="blue" class="${s.style==='blue'?'on':''}">Blue</button></div><div class="seg" role="group" aria-label="Day or night"><button data-a="look" data-k="theme" data-v="auto" class="${(s.theme||'auto')==='auto'?'on':''}">Auto</button><button data-a="look" data-k="theme" data-v="light" class="${s.theme==='light'?'on':''}">Day</button><button data-a="look" data-k="theme" data-v="dark" class="${s.theme==='dark'?'on':''}">Night</button></div>`};
 function openSheet(){closeSheet();const d=document.createElement('div');d.className='sheet';d.id='sheet';const sc=Sync.cfg||{};
@@ -988,6 +1017,7 @@ const busy=async(btn,fn)=>{if(btn){btn.disabled=true}try{await fn()}catch(e){toa
 const A={
  go(d){location.hash='#'+d.v},
  menu(){openSheet()},
+ gosync(){gateSeen.setup=1;location.hash='#setup';setTimeout(()=>{const f=document.querySelector('form[data-f=sbin],form[data-f=sbpass]');if(f){f.scrollIntoView({block:'center'});f.querySelector('input')?.focus()}},300)},
  focus(d){const t=d.id?(S.work.tasks||[]).find(x=>x.id===d.id):null;FT.start({min:num(d.v)||num(st().focusMin)||25,title:t?t.title:'Focus session',space:t?t.space:'',tid:t?t.id:''})},
  ftpause(){FT.pause()},ftstop(){FT.stop(true)},
  qadadone(d){const q=S.daily.qada;q.done[d.k]=num(q.done[d.k])+1;(q.log=q.log||[]).push({k:d.k,date:today()});save('daily');toast('May Allah accept it')},
@@ -1126,14 +1156,21 @@ const F={
  bnote(v,f){const b=S.books.items.find(b=>b.id===f.dataset.id);if(b){b.notes=b.notes||[];b.notes.push({id:uid(),text:v.text.trim(),page:v.page,date:today()});save('books')}},
  video(v){S.videos.items.push({id:uid(),title:v.title.trim(),url:v.url.trim(),note:v.note.trim(),level:0,reviews:0,next:today(),added:today()});save('videos');toast('Added — due today')},
  note(v){S.notes.items.push({id:uid(),title:v.title.trim(),body:v.body,tags:v.tags.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean),kind:v.kind,date:today(),pin:false});save('notes');toast('Saved')},
- prof(v){const s=st();s.name=v.name.trim();s.gate=v.gate;for(const k of['sadaqahPct','readTarget','quranTarget'])s[k]=num(v[k]);save('settings');toast('Saved')},
+ prof(v){const s=st();s.name=v.name.trim();s.gate=v.gate;s.celebrate=v.celebrate!=='off';for(const k of['sadaqahPct','readTarget','quranTarget'])s[k]=num(v[k]);save('settings');toast('Saved')},
  async pin(v){if(v.p1!==v.p2)return toast('The two PINs don’t match');st().pin=await hash(v.p1);unlocked(true);save('settings');toast('PIN set')},
  city(v){Object.assign(st().city,{name:v.name.trim()||'Dubai',lat:num(v.lat),lng:num(v.lng),tz:num(v.tz),fajr:num(v.fajr),isha:num(v.isha)});save('settings');toast('Location saved')},
  cur(v){const s=st();s.base=v.base;for(const k of CURS)s.rates[k]=k==='USD'?1:(num(v['r_'+k])||s.rates[k]);save('settings');toast('Currencies saved')},
  async restore(v){const f=v.file;if(!f||!f.size)return;try{await Backup.restoreText(await f.text())}catch(e){toast(e.message||'That file is not a Nur backup')}},
- async sbin(v,f){await busy(f.querySelector('button'),async()=>{await Sync.connect(v.url,v.anon,v.email,v.pw,v.mode);toast('Signed in');render()})},
+ async sbin(v,f){await busy(f.querySelector('button'),async()=>{await Sync.connect(v.url,v.anon,v.email,v.pw,v.mode);if(v.pass&&v.pass.length>=10){toast('Signed in — unlocking…');await Sync.setPass(v.pass);toast('Signed in and synced ✓');celebrate()}else toast('Signed in — now enter your passphrase');render()})},
  async sbpass(v,f){await busy(f.querySelector('button'),async()=>{toast('Unlocking…');await Sync.setPass(v.p);toast('Sync is on');render()})}
 };
+{const w=(k,fn)=>{const o=A[k];if(o)A[k]=function(d,b){const r=o.apply(this,arguments);try{fn(d)}catch(e){}return r}};
+ w('pray',d=>{if(d.d===today()&&pcount(today())===5)celebrate('All five prayers today — alhamdulillah! 🤲')});
+ w('tdone',()=>{const tt=todays();if(tt.length&&tt.every(t=>isDone(t,today())))celebrate('Every task for today is done — mashaAllah!')});
+ w('adhinc',d=>{if(adhDone(d.w)&&!(ui.adhC||{})[d.w+today()]){ui.adhC=Object.assign(ui.adhC||{},{[d.w+today()]:1});celebrate()}});
+ w('tgadd',d=>{const t=S.work.targets.find(x=>x.id===d.id);if(t&&num((t.log||{})[today().slice(0,7)])===num(t.target)&&num(d.n)>0)celebrate()});
+ w('habit',()=>{const L=habits();if(L.every(x=>habitDone(x,today())))celebrate('All habits kept today!')});
+ w('qread',()=>{if(num(S.daily.quran[today()])===num(st().quranTarget))celebrate('Quran target reached today 📖')});}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const f=A[b.dataset.a];if(f){e.preventDefault();f(b.dataset,b)}});
 document.addEventListener('submit',e=>{const f=e.target.closest('form[data-f]');if(!f)return;e.preventDefault();const fn=F[f.dataset.f];if(fn){fn(Object.fromEntries(new FormData(f)),f);if(f.dataset.close)closeSheet()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset.c==='bstatus'){const b=S.books.items.find(b=>b.id===el.dataset.id);if(b){b.status=el.value;if(el.value==='done'&&!b.finished)b.finished=today();save('books')}}

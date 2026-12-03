@@ -484,3 +484,14 @@ nav{overflow-y:auto}
 .qbar .qplay{background:var(--green2);color:var(--btnink);width:48px;height:48px;border-radius:50%;font-size:18px}
 .qbar .qnow{flex:1;min-width:90px;font-size:13px;color:var(--mut);font-weight:700}
 @media(max-width:860px){.qbar{bottom:78px;border-radius:14px}.qbar .qnow{order:9;flex-basis:100%;text-align:center}}
+
+/* ---------- delight ---------- */
+.confetti{position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:200}
+.hmwrap{flex-basis:100%;margin-top:6px}
+.hmap{display:flex;gap:3px;overflow-x:auto;padding:2px 0;scrollbar-width:none}.hmap::-webkit-scrollbar{display:none}
+.hmc{display:grid;grid-template-rows:repeat(7,1fr);gap:3px}
+.hm{display:inline-block;width:12px;height:12px;border-radius:3px;background:color-mix(in srgb,var(--line) 80%,transparent)}
+.hm.l1{background:color-mix(in srgb,var(--green2) 28%,transparent)}.hm.l2{background:color-mix(in srgb,var(--green2) 52%,transparent)}.hm.l3{background:color-mix(in srgb,var(--green2) 78%,transparent)}.hm.l4{background:var(--green2)}.hm.fut{opacity:.25}
+.hmleg{display:inline-flex;align-items:center;gap:3px}.hmleg .hm{width:10px;height:10px}
+@media(min-width:1100px){.hm{width:14px;height:14px}}
+@media(prefers-reduced-motion:no-preference){.ck.on{animation:pop .28s ease}@keyframes pop{0%{transform:scale(.7)}60%{transform:scale(1.15)}100%{transform:scale(1)}}}
