@@ -273,3 +273,24 @@ nav a.more{display:none}
 :root[data-style=blue][data-theme=dark] :is(.btn,.chip.on,.counter button,.toast,.pr button.on,.btn.gold,.sheet .seg button.on){color:#06101f}
 @media(prefers-color-scheme:dark){:root[data-style=blue]:not([data-theme=light]) :is(.btn,.chip.on,.counter button,.toast,.pr button.on,.btn.gold,.sheet .seg button.on){color:#06101f}}
 .arc svg{max-height:190px}
+
+/* ---------- Quran audio ---------- */
+.player{display:grid;gap:10px}
+.player .now{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.player .now .ar{font-size:30px;color:var(--green);line-height:1.4}
+.ctrls{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
+.ctrls .play{width:64px;height:64px;border-radius:50%;font-size:24px;padding:0}
+input[type=range].seek{width:100%;min-height:24px;padding:0;accent-color:var(--green2);background:none;border:0}
+.times{display:flex;justify-content:space-between;font-size:12px;color:var(--mut)}
+.slist li{gap:8px}
+.slist .nm{display:grid;flex:1;min-width:0}
+.slist .nm b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.slist .ar{font-size:20px;color:var(--green);line-height:1.3}
+.slist li.cur{background:var(--greens);border-radius:10px;padding-left:6px;padding-right:6px}
+.dl{min-width:44px}
+.mini{position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:25;display:flex;align-items:center;gap:8px;background:var(--green);color:#fff;border-radius:14px;padding:6px 8px 6px 14px;box-shadow:0 6px 24px #0004;max-width:min(520px,94vw)}
+.mini b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14px}
+.mini button{background:#ffffff26;border:0;color:inherit;border-radius:10px;min-width:40px;min-height:40px;font-size:16px;cursor:pointer}
+:root[data-theme=dark] .mini{color:#0b1712}
+@media(max-width:860px){.mini{bottom:76px}}
+.card .seg button.on{background:var(--green2);color:#fff!important}
