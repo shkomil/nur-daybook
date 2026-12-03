@@ -408,3 +408,41 @@ nav{overflow-y:auto}
 .vcol{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:12px;display:grid;gap:6px;align-content:start}
 .vcol ul{list-style:none;margin:4px 0;padding:0;display:grid;gap:6px}.vcol li{display:flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:14px}
 @media(max-width:760px){.vision{grid-template-columns:1fr}.cday{min-height:52px;padding:4px 1px}.cday .gd{font-size:13px}}
+
+/* ---------- 5 more designs ---------- */
+:root[data-style=garden]{color-scheme:light;--paper:#f2f7f2;--paper2:#ffffff;--card:#ffffff;--ink:#10261c;--mut:#567064;--line:#d7e6dc;--green:#0f6b4a;--green2:#12855c;--greens:#dff1e6;--gold:#a87a1f;--gold2:#d4a646;--golds:#f6ecd2;--red:#b4412f;--reds:#f8e0da;--btnink:#fff;--navbg:#0c4a34;
+ --hero:radial-gradient(circle at 85% 20%,#f3d27a66,transparent 35%),radial-gradient(circle at 12% 95%,#5fd3a066,transparent 40%),radial-gradient(circle at 55% -20%,#ffffff33,transparent 45%),linear-gradient(125deg,#0b3d2c,#0f6b4a 55%,#1f8f6a)}
+:root[data-style=garden][data-theme=dark]{color-scheme:dark;--paper:#08140f;--paper2:#0c1c15;--card:#10241b;--ink:#e3f1e8;--mut:#94b3a3;--line:#1f3b2e;--green:#7fd6ad;--green2:#5cc597;--greens:#133528;--gold:#e5c06a;--gold2:#f0d38d;--golds:#352c14;--red:#f08a7e;--reds:#3b1d1b;--btnink:#07130d;--navbg:#06110c;
+ --hero:radial-gradient(circle at 85% 20%,#e5c06a44,transparent 35%),radial-gradient(circle at 12% 95%,#2fae7a44,transparent 40%),linear-gradient(125deg,#052016,#0b4a33 55%,#126b4d)}
+:root[data-style=dunes]{color-scheme:light;--paper:#faf4ec;--paper2:#fffdf9;--card:#ffffff;--ink:#2b1d14;--mut:#7a6352;--line:#eedfcd;--green:#a84a25;--green2:#c25e32;--greens:#fbe6d9;--gold:#b97813;--gold2:#e8a93c;--golds:#fbefd6;--red:#a3302a;--reds:#f8dedb;--btnink:#fff;--navbg:#4a2416;
+ --hero:radial-gradient(ellipse 120% 55% at 25% 125%,#f2b45acc 0,transparent 60%),radial-gradient(ellipse 90% 45% at 95% 120%,#c9653acc 0,transparent 62%),radial-gradient(circle at 80% 18%,#fff3c4aa 0 18px,transparent 20px),linear-gradient(170deg,#2d1b4e 0%,#7a3a5e 45%,#d9784a 85%,#f2b45a 100%)}
+:root[data-style=dunes][data-theme=dark]{color-scheme:dark;--paper:#140d0a;--paper2:#1b120d;--card:#221711;--ink:#f6e9dc;--mut:#bfa48f;--line:#3a2a20;--green:#f0996b;--green2:#e88456;--greens:#3a2219;--gold:#f2c063;--gold2:#f5cf85;--golds:#3a2c14;--red:#f08a7e;--reds:#3b1d1b;--btnink:#160d08;--navbg:#0f0805;
+ --hero:radial-gradient(ellipse 120% 55% at 25% 125%,#a8621e99 0,transparent 60%),radial-gradient(circle at 80% 18%,#fff3c477 0 14px,transparent 16px),linear-gradient(170deg,#120b24 0%,#3d1d3a 50%,#6b3420 100%)}
+:root[data-style=andalus]{color-scheme:light;--paper:#f4f1ea;--paper2:#fffdf8;--card:#fffdf8;--ink:#18232a;--mut:#5d6b72;--line:#e0d8c8;--green:#0f6e7a;--green2:#138896;--greens:#dcf0f1;--gold:#b4552f;--gold2:#cf7048;--golds:#f8e3d8;--red:#a8322a;--reds:#f8dedb;--btnink:#fff;--navbg:#0c4d57;
+ --hero:radial-gradient(circle,#ffffff2e 0 2px,transparent 3px) 0 0/34px 34px,repeating-conic-gradient(from 45deg,#ffffff12 0 25%,transparent 0 50%) 0 0/34px 34px,linear-gradient(120deg,#0c4d57,#138896 60%,#cf7048)}
+:root[data-style=andalus][data-theme=dark]{color-scheme:dark;--paper:#0a1214;--paper2:#0e181b;--card:#121f23;--ink:#e6f0ee;--mut:#97adab;--line:#22363a;--green:#5cc6cf;--green2:#3fb3bd;--greens:#13353a;--gold:#f0946a;--gold2:#f4ab88;--golds:#3a2219;--red:#f08a7e;--reds:#3b1d1b;--btnink:#061114;--navbg:#071114;
+ --hero:radial-gradient(circle,#ffffff22 0 2px,transparent 3px) 0 0/34px 34px,repeating-conic-gradient(from 45deg,#ffffff0d 0 25%,transparent 0 50%) 0 0/34px 34px,linear-gradient(120deg,#062c32,#0b5560 60%,#8a4127)}
+:root[data-style=aurora]{color-scheme:dark;--paper:#060b16;--paper2:#0a1222;--card:#0e1729cc;--ink:#e8f1ff;--mut:#9aaccc;--line:#1c2a45;--green:#6ef0c2;--green2:#4fd8b0;--greens:#123a35;--gold:#b69cff;--gold2:#cbb7ff;--golds:#261f45;--red:#ff8a9a;--reds:#3b1d26;--btnink:#04101a;--navbg:#050a14ee;
+ --hero:linear-gradient(120deg,#0b1a3a,#0e5c5a,#3a1f6e,#0b6e5a,#14205a,#0b1a3a)}
+:root[data-style=kiswah]{color-scheme:dark;--paper:#0b0b0c;--paper2:#111112;--card:#151517;--ink:#f2ead7;--mut:#b3a789;--line:#2a2722;--green:#d9b45a;--green2:#e2bf66;--greens:#2a2414;--gold:#c9a24a;--gold2:#e3c47a;--golds:#2a2313;--red:#ff8f7a;--reds:#3a1c16;--btnink:#120e05;--navbg:#060606;
+ --hero:linear-gradient(transparent 88%,#b8922f 88% 94%,#6d5418 94% 95%,transparent 95%),repeating-linear-gradient(90deg,#d9b45a10 0 1px,transparent 1px 46px),repeating-linear-gradient(0deg,#d9b45a0c 0 1px,transparent 1px 46px),linear-gradient(180deg,#141414,#1f1b13)}
+:root[data-style=kiswah] .band .t h1,:root[data-style=kiswah] .band .t p{color:#e7c46c}
+:root[data-style=kiswah] nav{border-right:1px solid #2a2722}
+:root[data-style=aurora] body{background:var(--paper)}
+:root[data-style=aurora] body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;background:radial-gradient(40% 30% at 20% 10%,#1fd6a033,transparent 70%),radial-gradient(35% 30% at 80% 0%,#8a5cff33,transparent 70%),radial-gradient(40% 35% at 60% 100%,#1f8cff22,transparent 70%)}
+:root[data-style=aurora] .card{backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+:root[data-style=aurora] .big{background:linear-gradient(90deg,#6ef0c2,#b69cff);-webkit-background-clip:text;background-clip:text;color:transparent}
+
+/* ---------- motion: living headers & gentle cards (off when the device asks for less motion) ---------- */
+@keyframes heroShift{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
+@keyframes auroraGlow{0%{transform:translate3d(0,0,0) scale(1)}50%{transform:translate3d(4%,3%,0) scale(1.08)}100%{transform:translate3d(0,0,0) scale(1)}}
+@keyframes sunrise{0%{filter:brightness(.92) saturate(.95)}50%{filter:brightness(1.06) saturate(1.1)}100%{filter:brightness(.92) saturate(.95)}}
+@media(prefers-reduced-motion:no-preference){
+ :root[data-style=serene] .band,:root[data-style=dawn] .band,:root[data-style=garden] .band{background-size:200% 200%;animation:heroShift 22s ease-in-out infinite}
+ :root[data-style=aurora] .band{background-size:400% 400%;animation:heroShift 14s ease-in-out infinite}
+ :root[data-style=aurora] body::before{animation:auroraGlow 18s ease-in-out infinite}
+ :root[data-style=dunes] .band{animation:sunrise 12s ease-in-out infinite}
+ :root[data-style=andalus] .band{animation:heroShift 60s linear infinite;background-size:34px 34px,34px 34px,200% 200%}
+ :root[data-look=modern] .card{transition:transform .2s ease,box-shadow .2s ease}
+ @media(hover:hover){:root[data-look=modern] .card:hover{transform:translateY(-2px);box-shadow:0 10px 28px #0f1b2d1f}}
+}
