@@ -150,6 +150,8 @@ const Notify={timers:[],on:false,
   for(const wt of S.work.tasks)if(wt.time&&wt.status!=='done'&&wt.due===today()){const[H,M]=wt.time.split(':').map(Number);at(H*60+M,()=>this.show('Work: '+wt.title,spaceName(wt.space)+' · '+wt.time))}
   for(const wc of wchecks())if(wc.time&&!wchkDone(wc.id)){const[H,M]=wc.time.split(':').map(Number);at(H*60+M,()=>{if(!wchkDone(wc.id))this.show(wc.name,'Daily work checklist')})}
   for(const pp of S.work.pipe)if(pp.next===today()&&pp.stage!=='Enrolled')at(12*60+5,()=>this.show('Follow up: '+pp.name,pp.note||'Student follow-up'));
+  {const nl=(t.fajr+1440-t.maghrib)%1440,lt=(t.maghrib+Math.round(nl*2/3))%1440;if(st().tahajjudRem!==false)at((lt<t.maghrib?lt+1440:lt)+off,()=>this.show('Tahajjud','The last third of the night has begun. Allah descends to the lowest heaven — ask Him.'))
+   const tm=addDays(today(),1);if((S.daily.sfast||{})[tm])at(21*60,()=>this.show('Fasting tomorrow','Intention for tomorrow\'s sunnah fast — remember suhoor.'))}
   at(20*60,()=>{const n=dlog().istighfar||0,it=S.daily.dhikr.items.find(i=>i.id==='istighfar');if(it&&n<it.target)this.show('Istighfar','You have '+n+' of '+it.target+' today. A few minutes before sleep?')});
   at(24*60+1,()=>{render();this._plan()})}
 };
@@ -211,7 +213,7 @@ const pick=(arr,salt=0)=>arr.length?arr[(dayNo()+salt)%arr.length]:null;
 
 /* ---------------- view helpers ---------------- */
 const PIN=['home','today','dhikr','work'];
-const NAV=[['home','Home','الرئيسية'],['today','Today','اليوم'],['prayer','Prayer','الصلاة'],['dhikr','Adhkar','الأذكار'],['quran','Quran','القرآن'],['work','Work','العمل'],['money','Money','المال'],['goals','Goals','الأهداف'],['reading','Reading','القراءة'],['videos','Videos','المراجعة'],['notes','Notes','المذكرات'],['review','Weekly review','المحاسبة'],['setup','Settings','الإعدادات']];
+const NAV=[['home','Home','الرئيسية'],['today','Today','اليوم'],['calendar','Calendar','التقويم'],['prayer','Prayer','الصلاة'],['dhikr','Adhkar','الأذكار'],['quran','Quran','القرآن'],['work','Work','العمل'],['money','Money','المال'],['goals','Goals','الأهداف'],['reading','Reading','القراءة'],['videos','Videos','المراجعة'],['notes','Notes','المذكرات'],['review','Weekly review','المحاسبة'],['setup','Settings','الإعدادات']];
 const opt=(arr,sel)=>arr.map(a=>{const[v,l]=Array.isArray(a)?a:[a,a];return`<option value="${h(v)}"${v===sel?' selected':''}>${h(l)}</option>`}).join('');
 const barH=(p,cls='')=>`<div class="bar ${cls}"><i style="width:${p.toFixed(1)}%"></i></div>`;
 const star=(cls='orn')=>`<svg class="${cls}" aria-hidden="true"><use href="#star"/></svg>`;
@@ -246,7 +248,7 @@ V.home=()=>{const n=new Date(),name=st().name,np=nextPrayer(),tt=todays(),dn=tt.
  (fri?`<div class="alert"><b>Jumuʿah</b><span class="grow">A blessed day for sadaqah, Surah Al-Kahf and sending salawat upon the Prophet ﷺ.</span><a class="btn sm" href="#money">Log sadaqah</a></div>`:'')+
  (bkOld&&!(Backup.handle&&Backup.perm==='granted')?`<div class="alert"><b>Backup</b><span class="grow">No backup file in the last 7 days.</span><button class="btn sm" data-a="bk">Download backup</button></div>`:'')+
  (installEvt&&!standalone()?`<div class="alert"><b>Install Nur</b><span class="grow">Put it on your home screen so it opens like an app and works offline.</span><button class="btn sm" data-a="install">Install</button></div>`:'')+
- verse('Ayah of the day',pick(C.ayat))+
+ scoreCard()+verse('Ayah of the day',pick(C.ayat))+
  `<div class="g2" style="margin:22px 0 16px">${verse('Hadith of the day',pick(C.hadith,3))}
  ${nm?`<div class="card gold verse name"><span class="kind">Name of Allah · ${(dayNo()%C.names.length)+1} of 99</span><p class="ar" lang="ar">${h(nm[0])}</p><p class="en"><b>${h(nm[1])}</b> — ${h(nm[2])}</p><div class="ref"><a href="#names" data-a="go" data-v="names">All 99 Names</a></div></div>`:''}</div>
  <div class="arc"><div class="row between"><div><div class="mut small">Next prayer · ${h(st().city.name)}</div><div class="big">${np.l} <span class="ar" lang="ar" style="font-size:.6em">${np.ar}</span> <span class="mut" style="font-size:.55em">${hm(np.at)}</span></div></div><div style="text-align:right"><div class="mut small">in</div><div class="big" style="color:var(--gold)">${dur(np.left)}</div></div></div>${arcSVG()}${prayRow()}</div>
@@ -291,7 +293,7 @@ V.prayer=()=>{const np=nextPrayer(),t=np.t,days=[...Array(7)].map((_,i)=>addDays
  `<div class="arc"><div class="row between"><div><div class="mut small">Next</div><div class="big">${np.l} · ${hm(np.at)}</div></div><div class="big" style="color:var(--gold)">${dur(np.left)}</div></div>${arcSVG()}${prayRow()}<p class="mut small" style="margin:10px 0 0">Tap a prayer to mark it as prayed. Sunrise ${hm(t.sunrise)}.</p></div>
  <div class="g2"><div class="card"><h3>Last 7 days</h3><div class="scroll"><table class="wk"><thead><tr><th></th>${PRAY.map(([,l])=>`<th style="text-align:center">${l.slice(0,3)}</th>`).join('')}</tr></thead><tbody>
  ${days.map(d=>`<tr><td>${h(fdate(d))}</td>${PRAY.map(([k,l])=>`<td><button data-a="pray" data-k="${k}" data-d="${d}" class="${prayed(d)[k]?'on':''}" aria-label="${l} ${d}"></button></td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
- <div class="card"><h3>Your record</h3><div class="big">${wk}<span class="mut" style="font-size:.45em"> / 35 this week</span></div>${barH(pct(wk,35))}<p>Days with all five: <b>${prayStreak()}</b> in a row</p>${verse('Reminder',C.ayat[1])}</div></div>`)};
+ <div class="card"><h3>Your record</h3><div class="big">${wk}<span class="mut" style="font-size:.45em"> / 35 this week</span></div>${barH(pct(wk,35))}<p>Days with all five: <b>${prayStreak()}</b> in a row</p>${verse('Reminder',C.ayat[1])}</div></div><div class="g2" style="margin-top:16px">${sunnahCard()}${qadaCard()}</div>`)};
 
 V.dhikr=()=>{const items=S.daily.dhikr.items,it=items.find(i=>i.id===ui.dk)||items[0],w=ui.ak||adhNow();
  let counter='';
@@ -315,7 +317,7 @@ V.dhikr=()=>{const items=S.daily.dhikr.items,it=items.find(i=>i.id===ui.dk)||ite
  counter+`<div class="card" style="margin-top:16px"><h3>Add a dhikr counter</h3><form class="f" data-f="dhikr"><label>Name<input name="name" required maxlength="60" placeholder="e.g. La ilaha illallah"></label><label>Arabic (optional)<input name="ar" dir="rtl" maxlength="120"></label><label>Daily target<input name="target" type="number" min="1" value="100"></label><button class="btn">Add</button></form></div>`)};
 
 V.goals=()=>{const hz=['daily','weekly','monthly','yearly','life'],list=S.goals.items.filter(g=>ui.gh==='all'||g.horizon===ui.gh);
- return frame(band('الأَهْدَاف','Goals & aims','Break big aims into steps. Progress fills as you tick them off.')+
+ return frame(band('الأَهْدَاف','Goals & aims','Break big aims into steps. Progress fills as you tick them off.')+visionCard()+
  `<div class="card" style="margin-bottom:16px"><form class="f" data-f="goal"><label class="w">Goal<input name="title" required maxlength="140" placeholder="e.g. Reach ${money(3000)} monthly income"></label>
  <label>Timeframe<select name="horizon">${opt(hz,'monthly')}</select></label><label>Area<select name="area">${opt(['Deen','Work','Money','Health','Learning','Family','Personal'],'Work')}</select></label><label>Target date<input type="date" name="due"></label>
  <label class="w">Why it matters (my niyyah)<input name="why" maxlength="240"></label><label class="w">Plan · what I need to learn<textarea name="plan" maxlength="2000"></textarea></label><button class="btn">Add goal</button></form></div>
@@ -348,10 +350,10 @@ function notesList(){const q=ui.q.trim().toLowerCase(),tag=ui.tag;
  return S.notes.items.filter(n=>(ui.ns==='all'||n.kind===ui.ns)&&(!tag||(n.tags||[]).includes(tag))&&(!q||(n.title+' '+n.body+' '+(n.tags||[]).join(' ')).toLowerCase().includes(q)))
  .sort((a,b)=>(b.pin?1:0)-(a.pin?1:0)||(a.date<b.date?1:-1))
  .map(n=>`<div class="card"><h3><span>${n.pin?'<span class="tag a">Pinned</span> ':''}${h(n.title||'Untitled')}</span><span class="row" style="gap:0"><button class="x" data-a="npin" data-id="${n.id}" aria-label="Pin" title="Pin">★</button><button class="x" data-a="ndel" data-id="${n.id}" aria-label="Delete">×</button></span></h3>
- <div class="mut small">${h(fdate(n.date))} · ${n.kind==='journal'?'Journal':'Note'}</div><p class="note">${h(n.body)}</p><div class="chips">${(n.tags||[]).map(t=>`<button class="tag" style="border:0;cursor:pointer" data-a="ntag" data-v="${h(t)}">#${h(t)}</button>`).join('')}</div></div>`).join('')||'<p class="empty">No notes match.</p>'}
+ <div class="mut small">${h(fdate(n.date))} · ${n.kind==='journal'?'Journal':'Note'}${n.voice?' · 🎙 '+num(n.len)+'s':''}</div>${n.voice?`<button class="btn sm" data-a="vnplay" data-id="${n.id}">▶ Play</button><audio data-vn="${n.id}" controls hidden style="width:100%;margin-top:6px"></audio>`:''}<p class="note">${h(n.body)}</p><div class="chips">${(n.tags||[]).map(t=>`<button class="tag" style="border:0;cursor:pointer" data-a="ntag" data-v="${h(t)}">#${h(t)}</button>`).join('')}</div></div>`).join('')||'<p class="empty">No notes match.</p>'}
 V.notes=()=>{const tags=[...new Set(S.notes.items.flatMap(n=>n.tags||[]))].sort();
  return frame(band('المُذَكِّرَات','Notes & journal','Your private notebook. Everything is searchable and tagged.')+
- `<div class="card" style="margin-bottom:16px"><form class="f" data-f="note"><label class="w">Title<input name="title" maxlength="140"></label><label class="w">Write<textarea name="body" required maxlength="20000"></textarea></label><label>Tags (comma separated)<input name="tags" placeholder="ideas, work"></label><label>Type<select name="kind">${opt([['note','Note'],['journal','Journal entry']],'note')}</select></label><button class="btn">Save</button></form></div>
+ `<div class="card" style="margin-bottom:16px"><form class="f" data-f="note"><label class="w">Title<input name="title" maxlength="140"></label><label class="w">Write<textarea name="body" required maxlength="20000"></textarea></label><div class="w row" style="gap:8px"><button type="button" class="btn sm ghost" id="dictbtn" data-a="dictate">🗣 Dictate</button>${VN.rec?'<button type="button" class="btn sm gold" data-a="vnstop">■ Stop & save voice note</button>':'<button type="button" class="btn sm ghost" data-a="vnrec">🎙 Record voice note</button>'}<select data-c="dictlang" style="width:auto;min-height:36px;padding:4px 8px" aria-label="Dictation language">${opt([['en-US','English'],['ru-RU','Русский'],['tg-TJ','Тоҷикӣ'],['ar-SA','العربية']],st().dictLang||'en-US')}</select></div><label>Tags (comma separated)<input name="tags" placeholder="ideas, work"></label><label>Type<select name="kind">${opt([['note','Note'],['journal','Journal entry']],'note')}</select></label><button class="btn">Save</button></form></div>
  <div class="row" style="margin-bottom:12px"><input id="q" class="grow" type="search" placeholder="Search notes" value="${h(ui.q)}" style="max-width:420px"><div class="chips">${[['all','All'],['note','Notes'],['journal','Journal']].map(([v,l])=>`<button class="chip ${ui.ns===v?'on':''}" data-a="ns" data-v="${v}">${l}</button>`).join('')}</div></div>
  ${tags.length?`<div class="chips" style="margin-bottom:14px">${tags.map(t=>`<button class="chip ${ui.tag===t?'on':''}" data-a="ntag" data-v="${h(t)}">#${h(t)}</button>`).join('')}</div>`:''}
  <div class="g2" id="nl">${notesList()}</div>`)};
@@ -615,7 +617,7 @@ V.work=()=>{const w=W(),tab=ui.wt||'today',mo=pick(C.work||[]);
   const kpi=(l,v,s,go)=>`<button class="card stat kpi" data-a="wtab" data-v="${go}"><div class="mut small">${l}</div><div class="big">${v}</div>${s?`<div class="mut small">${s}</div>`:''}</button>`;
   body=`<div class="g2">${workChecklist()}<div class="grid kpis">${kpi('Ad spend this month',money(sp),w.campaigns.filter(c=>c.status==='active').length+' active campaigns','ads')}${kpi('Leads this month',ld,ld?'cost per lead '+money(sp/ld):'','ads')}${kpi('Sold today',todayS.reduce((a,s)=>a+num(s.qty),0)+' pcs',money(todayS.reduce((a,s)=>a+toBase(num(s.total)||num(s.qty)*num(s.price),s.cur),0)),'sales')}${kpi('Sold this month',ss.pcs+' pcs',money(ss.rev),'sales')}${kpi('Students in progress',w.pipe.filter(p=>p.stage!=='Enrolled').length,w.pipe.filter(p=>p.stage==='Enrolled').length+' enrolled','students')}${kpi('Tasks due',open.length,'','tasks')}</div></div>
   <div class="card" style="margin-top:16px"><h3><span>Due today</span><button class="btn sm" data-a="quick" data-v="work">+ Task</button></h3><ul class="list">${open.map(taskRow).join('')||'<li class="empty">Nothing due. Alhamdulillah.</li>'}</ul></div>
-  ${targetsCard()}`}
+  ${hoursCard()}${targetsCard()}`}
  if(tab==='ads'){const C2=w.campaigns;
   body=`<div class="row between" style="margin-bottom:10px"><p class="mut" style="margin:0">Log each campaign once a day: spend, leads and a short note. It ticks “Check Meta Ads” on your checklist.</p><button class="btn" data-a="wsheet" data-v="camp">+ Campaign</button></div>
   <div class="g2">${C2.map(c=>{const s=campStats(c),t=(c.log||{})[today()],last=Object.keys(c.log||{}).sort().slice(-7).reverse();return`<div class="card ${c.status==='active'?'gold':''}"><h3><span>${h(c.name)} <span class="tag ${c.status==='active'?'t':''}">${h(c.status)}</span></span><span class="row" style="gap:2px"><button class="btn sm ghost" data-a="campstat" data-id="${c.id}">${c.status==='active'?'Pause':'Activate'}</button><button class="x" data-a="campdel" data-id="${c.id}" aria-label="Delete">×</button></span></h3>
@@ -645,7 +647,7 @@ V.work=()=>{const w=W(),tab=ui.wt||'today',mo=pick(C.work||[]);
  (mo?`<details class="card gold verse wmo" ${ui.wmo?'':'open'} style="margin-bottom:16px"><summary class="kind">For your work today</summary><p class="ar" lang="ar">${h(mo.ar)}</p><p class="en">${h(mo.en)}</p><div class="ref">${h(mo.ref)}</div></details>`:'')+
  `<div class="seg wtabs" role="tablist">${tabs.map(([k,l])=>`<button role="tab" aria-selected="${tab===k}" class="${tab===k?'on':''}" data-a="wtab" data-v="${k}">${l}</button>`).join('')}</div>`+body)};
 function taskRow(t){const od=t.due&&t.due<today()&&t.status!=='done';return`<li class="${t.status==='done'?'done':''}"><button class="ck ${t.status==='done'?'on':''}" data-a="wdone" data-id="${t.id}" aria-label="Done">✓</button><span class="grow"><span class="t">${h(t.title)}</span>
- <div class="row small" style="gap:6px;margin-top:2px"><span class="tag">${h(spaceName(t.space))}</span>${t.prio==='high'?'<span class="tag r">high</span>':''}${t.due?`<span class="tag ${od?'r':'a'}">${od?'overdue · ':''}${h(fdate(t.due))}${t.time?' '+h(t.time):''}</span>`:''}</div></span><button class="x" data-a="wdel" data-id="${t.id}" aria-label="Delete">×</button></li>`}
+ <div class="row small" style="gap:6px;margin-top:2px"><span class="tag">${h(spaceName(t.space))}</span>${t.prio==='high'?'<span class="tag r">high</span>':''}${t.due?`<span class="tag ${od?'r':'a'}">${od?'overdue · ':''}${h(fdate(t.due))}${t.time?' '+h(t.time):''}</span>`:''}</div></span>${t.status!=='done'?`<button class="btn sm ghost" data-a="focus" data-id="${t.id}" title="Focus on this task" aria-label="Focus on ${h(t.title)}">⏱</button>`:''}<button class="x" data-a="wdel" data-id="${t.id}" aria-label="Delete">×</button></li>`}
 function targetsCard(){const tg=W().targets,mk=mkey();return`<div class="card" style="margin-top:16px"><h3><span>Monthly targets</span><button class="btn sm ghost" data-a="wsheet" data-v="target">+ Target</button></h3>
  ${tg.map(t=>{const v=num((t.log||{})[mk]),p=pct(v,num(t.target));return`<div style="margin:10px 0"><div class="row between small"><b>${h(t.name)}</b><span><b>${v}</b> / ${num(t.target)} ${h(t.unit||'')}</span></div>${barH(p)}<div class="row" style="gap:6px"><span class="tag">${h(spaceName(t.space))}</span><span class="grow"></span><button class="btn sm ghost" data-a="tgadd" data-id="${t.id}" data-n="-1" aria-label="Minus one">−1</button><button class="btn sm" data-a="tgadd" data-id="${t.id}" data-n="1" aria-label="Plus one">+1</button><button class="x" data-a="tgdel" data-id="${t.id}" aria-label="Delete">×</button></div></div>`}).join('')||'<p class="empty">No targets yet.</p>'}</div>`}
 function openWSheet(kind){closeSheet();const w=W(),d=document.createElement('div');d.className='sheet';d.id='sheet';let inner='';
@@ -735,10 +737,10 @@ V.review=()=>{const ws=ui.wk||weekStart(today()),days=[...Array(7)].map((_,i)=>a
   spent=S.money.tx.filter(t=>t.type!=='income'&&days.includes(t.date)).reduce((a,t)=>a+toBase(t.amount,t.cur),0),
   L=habits(),hb=L.length?Math.round(L.reduce((a,x)=>a+past.filter(d=>habitDone(x,d)).length,0)/Math.max(1,L.length*past.length)*100):0,
   wk=(S.daily.weekly||{})[ws]||'';
- const stat=(l,v,s)=>`<div class="card stat"><div class="mut small">${l}</div><div class="big">${v}</div>${s?`<div class="mut small">${s}</div>`:''}</div>`;
+ const avgScore=Math.round(past.reduce((a,d)=>a+nurScore(d).total,0)/Math.max(1,past.length));const stat=(l,v,s)=>`<div class="card stat"><div class="mut small">${l}</div><div class="big">${v}</div>${s?`<div class="mut small">${s}</div>`:''}</div>`;
  return frame(band('المُحَاسَبَة','Weekly review',`${h(fdate(days[0]))} – ${h(fdate(days[6]))}`)+
  `<div class="row" style="justify-content:center;margin-bottom:14px"><button class="btn sm ghost" data-a="wkp" aria-label="Previous week">‹ Previous</button><button class="btn sm ghost" data-a="wkt">This week</button><button class="btn sm ghost" data-a="wkn" aria-label="Next week">Next ›</button></div>
- <div class="grid">${stat('Prayers',pr+' / 35',Math.round(pr/35*100)+'%')}${stat('Adhkar sessions',adh+' / 14')}${stat('Istighfar',ist)}${stat('Quran pages',qp,'target '+num(st().quranTarget)*7)}${stat('Habits kept',hb+'%')}${stat('Tasks done',tdone+wdone,'daily '+tdone+' · work '+wdone)}${stat('Spent',money(spent))}</div>
+ <div class="grid">${stat('Average Nur score',avgScore,'out of 100')}${stat('Prayers',pr+' / 35',Math.round(pr/35*100)+'%')}${stat('Adhkar sessions',adh+' / 14')}${stat('Istighfar',ist)}${stat('Quran pages',qp,'target '+num(st().quranTarget)*7)}${stat('Habits kept',hb+'%')}${stat('Tasks done',tdone+wdone,'daily '+tdone+' · work '+wdone)}${stat('Spent',money(spent))}</div>
  <div class="card" style="margin-top:16px"><h3>Habits this week</h3><div class="scroll"><table class="wk"><thead><tr><th></th>${days.map(d=>`<th style="text-align:center">${h(parseD(d).toLocaleDateString('en-GB',{weekday:'short'}))}</th>`).join('')}</tr></thead><tbody>
  ${L.map(x=>`<tr><td>${h(x.name)}</td>${days.map(d=>`<td><span class="hdot ${habitDone(x,d)?'on':''} ${d>today()?'fut':''}"></span></td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
  <div class="card" style="margin-top:16px"><h3>Evening reviews</h3>${days.map(d=>{const m=(S.daily.muhasaba||{})[d];return m&&(m.shukr||m.improve)?`<div class="mrev"><b>${h(fdate(d))}</b> ${m.rate?['😞','😐','🙂','😊','🤲'][num(m.rate)-1]:''}${m.shukr?`<p><span class="tag t">Alhamdulillah</span> ${h(m.shukr)}</p>`:''}${m.improve?`<p><span class="tag a">Better</span> ${h(m.improve)}</p>`:''}${m.tomorrow?`<p class="mut small">Intention: ${h(m.tomorrow)}</p>`:''}</div>`:''}).join('')||'<p class="empty">No evening reviews this week. Write one on the Today page.</p>'}</div>
@@ -772,6 +774,111 @@ function seedOnce(){const s=st();if(Sync.cfg&&Sync.cfg.refresh&&!Sync.last)retur
  s.quranTarget=Math.max(5,num(s.quranTarget));s.base='AED';s.seeded=1;U.settings=Date.now();cache();clearTimeout(syncT);syncT=setTimeout(()=>Sync.run(),1500)}
 
 function showAyBar(k){$('#aybar')?.remove();const b=document.createElement('div');b.id='aybar';b.className='aybar';b.innerHTML=`<b>${h(k)}</b><button class="btn sm" data-a="qaybm" data-k="${h(k)}">☆ Bookmark</button><button class="btn sm ghost" data-a="qaycopy" data-k="${h(k)}">Copy</button><button class="btn sm ghost" data-a="qayplay" data-k="${h(k)}">▶ Listen to surah</button><button class="x" data-a="qay" data-k="${h(k)}" aria-label="Close">×</button>`;document.body.append(b)}
+
+/* =========================================================
+   v3: Focus timer & work hours, Calendar, Nur score, Qada, Vision board, Sunnah planner, Voice notes
+   ========================================================= */
+/* ---------- Hijri helpers ---------- */
+function hparts(ds){try{const f=new Intl.DateTimeFormat('en-u-ca-islamic-umalqura',{day:'numeric',month:'numeric',year:'numeric'}).formatToParts(parseD(ds));const g=t=>+((f.find(p=>p.type===t)||{}).value||0);return{d:g('day'),m:g('month'),y:parseInt((f.find(p=>p.type==='year')||{}).value)||0}}catch(e){return{d:0,m:0,y:0}}}
+const HMONTHS=['Muharram','Safar','Rabiʿ I','Rabiʿ II','Jumada I','Jumada II','Rajab','Shaʿban','Ramadan','Shawwal','Dhul-Qaʿdah','Dhul-Hijjah'];
+function sunnahFast(ds){const x=hparts(ds),w=parseD(ds).getDay(),r=[];if(x.m===9)return['Ramadan'];if(x.m===10&&x.d===1)return[];if(x.m===12&&x.d>=10&&x.d<=13)return[];
+ if(x.m===12&&x.d===9)r.push('Day of ʿArafah');if(x.m===1&&(x.d===9||x.d===10))r.push(x.d===10?'ʿAshura':'Tasuʿa (9 Muharram)');if(x.d>=13&&x.d<=15)r.push('White day ('+x.d+')');if(w===1)r.push('Monday');if(w===4)r.push('Thursday');if(x.m===10&&x.d>1)r.push('Shawwal (6 days)');return r}
+
+/* ---------- Nur score (0–100) ---------- */
+function nurScore(d=today()){const pr=pcount(d)*8,am=habitDone({auto:'adhm'},d)?10:0,ae=habitDone({auto:'adhe'},d)?10:0,qt=Math.max(1,num(st().quranTarget)),q=Math.min(1,num(S.daily.quran[d])/qt)*15,
+ it=S.daily.dhikr.items.find(i=>i.id==='istighfar'),ist=Math.min(1,(dlog(d).istighfar||0)/(it?it.target:100))*10,
+ man=habits().filter(x=>!x.auto),hb=man.length?man.filter(x=>habitDone(x,d)).length/man.length*5:5,
+ tt=S.tasks.items.filter(t=>dueOn(t,d)),tk=tt.length?tt.filter(t=>isDone(t,d)).length/tt.length*5:5;
+ return{total:Math.round(pr+am+ae+q+ist+hb+tk),parts:[['Prayers',pr,40],['Morning adhkar',am,10],['Evening adhkar',ae,10],['Quran',Math.round(q),15],['Istighfar',Math.round(ist),10],['Habits',Math.round(hb),5],['Tasks',Math.round(tk),5]]}}
+function scoreCard(){const s=nurScore(),R=40,Cc=2*Math.PI*R,days=[...Array(7)].map((_,i)=>addDays(today(),i-6)),word=s.total>=85?'Excellent — alhamdulillah':s.total>=60?'Good — keep going':s.total>=30?'Keep striving':'A new chance — begin now';
+ return`<div class="card gold score"><div class="ring"><svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="${R}" fill="none" stroke="var(--line)" stroke-width="8"/><circle cx="50" cy="50" r="${R}" fill="none" stroke="var(--green2)" stroke-width="8" stroke-linecap="round" stroke-dasharray="${(Cc*s.total/100).toFixed(1)} ${Cc.toFixed(1)}" transform="rotate(-90 50 50)"/></svg><div><b>${s.total}</b><span>Nur score</span></div></div>
+ <div class="grow"><h3 style="margin-bottom:4px">${word}</h3><div class="sparts">${s.parts.map(([l,v,m])=>`<span class="tag ${v>=m?'t':''}">${l} ${v}/${m}</span>`).join('')}</div>
+ <div class="spark" aria-label="Last 7 days">${days.map(d=>{const v=nurScore(d).total;return`<i style="height:${Math.max(4,v)}%" title="${d}: ${v}"></i>`}).join('')}</div><div class="mut small">Last 7 days</div></div></div>`}
+
+/* ---------- Focus timer & work hours ---------- */
+const FT={st:null,iv:null,
+ load(){try{this.st=JSON.parse(localStorage.getItem('nur-focus')||'null')}catch(e){}if(this.st)this.run()},
+ persist(){try{localStorage.setItem('nur-focus',JSON.stringify(this.st))}catch(e){}},
+ start(o){this.st=Object.assign({start:Date.now(),min:25,mode:'focus',paused:0,pauseAt:0},o);this.persist();this.run();toast((this.st.mode==='focus'?'Focus started: ':'Break: ')+this.st.min+' min · Bismillah')},
+ left(){const s=this.st;if(!s)return 0;const now=s.pauseAt||Date.now();return Math.max(0,s.min*60000-(now-s.start-s.paused))},
+ run(){clearInterval(this.iv);this.iv=setInterval(()=>this.tick(),1000);this.tick()},
+ tick(){const s=this.st;if(!s){this.bar();return}const l=this.left();if(l<=0&&!s.pauseAt)return this.finish();this.bar()},
+ pause(){const s=this.st;if(!s)return;if(s.pauseAt){s.paused+=Date.now()-s.pauseAt;s.pauseAt=0}else s.pauseAt=Date.now();this.persist();this.bar()},
+ stop(save){const s=this.st;if(!s)return;if(save&&s.mode==='focus'){const m=Math.round((s.min*60000-this.left())/60000);if(m>=1)this.log(m)}this.st=null;this.persist();clearInterval(this.iv);this.bar();render()},
+ finish(){const s=this.st;clearInterval(this.iv);if(s.mode==='focus'){this.log(s.min);Notify.show('Focus done — '+s.min+' min','Alhamdulillah. Take a short break.');try{navigator.vibrate&&navigator.vibrate([200,100,200])}catch(e){}toast('Focus session done: '+s.min+' min logged');this.st={start:Date.now(),min:5,mode:'break',paused:0,pauseAt:0,title:'Break'};this.persist();this.run()}else{Notify.show('Break over','Back to work with Bismillah.');this.st=null;this.persist();this.bar()}render()},
+ log(m){const w=S.work;w.hours=w.hours||[];const s=this.st||{};w.hours.push({id:uid(),date:today(),min:m,space:s.space||'',task:s.title||'',tid:s.tid||''});save('work')},
+ bar(){let b=$('#ftbar');const s=this.st;if(!s){b&&b.remove();return}if(!b){b=document.createElement('div');b.id='ftbar';b.className='ftbar';document.body.append(b)}
+  const l=Math.ceil(this.left()/1000),mm=Math.floor(l/60),ss=String(l%60).padStart(2,'0');
+  b.className='ftbar '+(s.mode==='break'?'brk':'');b.innerHTML=`<span class="ftt">${s.mode==='break'?'☕':'⏱'} ${mm}:${ss}</span><b></b><button data-a="ftpause" aria-label="${s.pauseAt?'Resume':'Pause'}">${s.pauseAt?'▶':'❚❚'}</button><button data-a="ftstop" aria-label="Stop and save">■</button>`;b.querySelector('b').textContent=s.title||'Focus'}
+};
+function hoursCard(){const hs=(S.work.hours||[]),ws=weekStart(today()),mk=today().slice(0,7),wk=hs.filter(x=>x.date>=ws),mo=hs.filter(x=>String(x.date).startsWith(mk)),td=hs.filter(x=>x.date===today());
+ const fm=m=>Math.floor(m/60)+'h '+String(m%60).padStart(2,'0')+'m',sum=a=>a.reduce((s,x)=>s+num(x.min),0),by={};for(const x of mo){const k=spaceName(x.space)||'Other';by[k]=(by[k]||0)+num(x.min)}
+ const days=[...Array(7)].map((_,i)=>addDays(ws,i)),mx=Math.max(60,...days.map(d=>sum(hs.filter(x=>x.date===d))));
+ return`<div class="card" style="margin-top:16px"><h3><span>⏱ Focus & work hours</span><span class="row" style="gap:6px"><button class="btn sm" data-a="focus" data-v="25">Focus 25</button><button class="btn sm ghost" data-a="focus" data-v="50">50 min</button></span></h3>
+ <div class="grid" style="gap:10px"><div><div class="mut small">Today</div><b class="big" style="font-size:28px">${fm(sum(td))}</b></div><div><div class="mut small">This week</div><b class="big" style="font-size:28px">${fm(sum(wk))}</b></div><div><div class="mut small">This month</div><b class="big" style="font-size:28px">${fm(sum(mo))}</b></div></div>
+ <div class="hist" style="height:60px;margin-top:10px">${days.map(d=>{const v=sum(hs.filter(x=>x.date===d));return`<i class="${v?'':'z'}" style="height:${Math.max(3,v/mx*100)}%" title="${d}: ${fm(v)}"></i>`}).join('')}</div><div class="row between mut small"><span>Mon</span><span>Sun</span></div>
+ ${Object.keys(by).length?`<div class="chips" style="margin-top:8px">${Object.entries(by).map(([k,v])=>`<span class="tag t">${h(k)} · ${fm(v)}</span>`).join('')}</div>`:''}
+ <p class="mut small" style="margin-bottom:0">Tap ⏱ on any work task to focus on it. Time is saved when the session ends.</p></div>`}
+
+/* ---------- Qada tracker ---------- */
+const QK=[['fajr','Fajr'],['dhuhr','Dhuhr'],['asr','Asr'],['maghrib','Maghrib'],['isha','Isha'],['witr','Witr'],['fast','Fasts']];
+function qadaCard(){const q=S.daily.qada=S.daily.qada||{owe:{},done:{}},tot=QK.reduce((a,[k])=>a+num(q.owe[k]),0),dn=QK.reduce((a,[k])=>a+num(q.done[k]),0);
+ return`<div class="card"><h3><span>Qada — make-up tracker</span><span class="mut small">${tot?Math.max(0,tot-dn)+' left':''}</span></h3>
+ <p class="mut small" style="margin-top:0">Set how many you owe once, then tap “Made up” each time you pray or fast one.</p>
+ <ul class="list">${QK.map(([k,l])=>{const o=num(q.owe[k]),d=num(q.done[k]),left=Math.max(0,o-d);return`<li><span class="grow"><b>${l}</b><div class="mut small">${o?`${d} of ${o} made up`:'Nothing owed'}</div>${o?barH(pct(d,o)):''}</span>
+ <input type="number" min="0" value="${o}" data-c="qadaowe" data-k="${k}" aria-label="${l} owed" style="width:84px;min-height:38px;padding:4px 8px"><button class="btn sm" data-a="qadadone" data-k="${k}" ${left?'':'disabled'}>Made up +1</button>${d?`<button class="x" data-a="qadaundo" data-k="${k}" aria-label="Undo">↺</button>`:''}</li>`}).join('')}</ul></div>`}
+
+/* ---------- Sunnah fasts & Tahajjud ---------- */
+function sunnahCard(){const t=ptimes(cityNow()),nightLen=(t.fajr+1440-t.maghrib)%1440,lastThird=(t.maghrib+Math.round(nightLen*2/3))%1440,mid=(t.maghrib+Math.round(nightLen/2))%1440;
+ const up=[...Array(21)].map((_,i)=>addDays(today(),i)).map(d=>[d,sunnahFast(d)]).filter(([,r])=>r.length).slice(0,6),sf=S.daily.sfast||{},th=S.daily.tahajjud||{},yd=addDays(today(),-1);
+ const thDays=[...Array(7)].map((_,i)=>addDays(today(),i-6)),hp=hparts(today());
+ return`<div class="card"><h3><span>Sunnah fasts & Tahajjud</span><span class="mut small">${hp.d} ${HMONTHS[hp.m-1]||''}</span></h3>
+ <div class="row between" style="margin-bottom:8px"><span>🌙 Last third of the night starts</span><b>${hm(lastThird)}</b></div><div class="row between mut small" style="margin-bottom:10px"><span>Middle of the night</span><span>${hm(mid)} · Fajr ${hm(t.fajr)}</span></div>
+ <div class="row" style="margin-bottom:12px"><button class="btn sm ${th[yd]?'gold':''}" data-a="tahajjud" data-d="${yd}">${th[yd]?'✓ Prayed Tahajjud last night':'I prayed Tahajjud last night'}</button><span class="dots">${thDays.map(d=>`<i class="${th[d]?'on':''}"></i>`).join('')}</span></div>
+ <b class="small">Coming sunnah fasts</b><ul class="list">${up.map(([d,r])=>`<li><span class="grow"><b>${h(fdate(d))}</b> <span class="mut small">${h(r.join(' · '))}</span></span>${r[0]==='Ramadan'?'<span class="tag a">Ramadan</span>':`<button class="btn sm ${sf[d]?'gold':'ghost'}" data-a="sfast" data-d="${d}">${sf[d]?'✓ Fasting':'I will fast'}</button>`}</li>`).join('')||'<li class="empty">None in the next 3 weeks.</li>'}</ul>
+ <p class="mut small" style="margin-bottom:0">With reminders on, Nur reminds you the evening before a planned fast, and at the last third of the night.</p></div>`}
+
+/* ---------- Vision board ---------- */
+function visionCard(){const v=S.goals.vision=S.goals.vision||{y1:[],y3:[],y5:[]},cols=[['y1','1 year','Within this year'],['y3','3 years','Where I want to be'],['y5','5 years','My big picture']];
+ return`<div class="card gold" style="margin-bottom:16px"><h3><span>Vision board</span><span class="mut small">for dunya and akhirah</span></h3><div class="vision">${cols.map(([k,l,s])=>`<div class="vcol"><b>${l}</b><span class="mut small">${s}</span>
+ <ul>${(v[k]||[]).map(x=>`<li><span class="grow">${h(x.t)}${x.area?` <span class="tag">${h(x.area)}</span>`:''}</span><button class="x" data-a="vdelv" data-k="${k}" data-id="${x.id}" aria-label="Remove">×</button></li>`).join('')}</ul>
+ <form class="row" data-f="vision" data-k="${k}"><input name="t" required maxlength="120" placeholder="Add a dream or aim" class="grow"><select name="area" style="width:auto;min-height:38px;padding:4px 6px" aria-label="Area">${opt(['','Deen','Family','Work','Money','Health','Learning','Travel'])}</select><button class="btn sm">+</button></form></div>`).join('')}</div></div>`}
+
+/* ---------- Calendar ---------- */
+function calItems(d){const it=[];for(const t of S.tasks.items)if(dueOn(t,d)&&(t.repeat==='once'||d>=today()))it.push(['task',t.title+(t.time?' · '+t.time:''),isDone(t,d)]);
+ for(const t of S.work.tasks||[])if(t.due===d)it.push(['work',t.title,t.status==='done']);
+ for(const p of S.work.pipe||[])if(p.next===d)it.push(['work','Follow up: '+p.name,false]);
+ for(const g of S.goals.items)if(g.due===d)it.push(['goal','Goal: '+g.title,!!g.done]);
+ for(const x of S.money.debts)if(x.due===d&&!x.settled)it.push(['money',(x.dir==='lent'?'Collect from ':'Pay ')+x.person,false]);
+ for(const v of S.videos.items)if(v.next===d&&d>=today())it.push(['video','Rewatch: '+v.title,false]);
+ const sf=sunnahFast(d);if(sf.length&&sf[0]!=='Ramadan')it.push(['deen','Sunnah fast: '+sf.join(', '),!!(S.daily.sfast||{})[d]]);
+ const hp=hparts(d);if(hp.m===9&&hp.d===1)it.push(['deen','Ramadan begins',false]);if(hp.m===10&&hp.d===1)it.push(['deen','ʿEid al-Fitr',false]);if(hp.m===12&&hp.d===10)it.push(['deen','ʿEid al-Adha',false]);if(hp.m===1&&hp.d===1)it.push(['deen','Islamic New Year',false]);
+ if(parseD(d).getDay()===5)it.push(['deen','Jumuʿah · Al-Kahf',false]);return it}
+V.calendar=()=>{const m=ui.cm||today().slice(0,7),[y,mo]=m.split('-').map(Number),first=new Date(y,mo-1,1),n=new Date(y,mo,0).getDate(),off=(first.getDay()+6)%7,sel=ui.cd||today();
+ const cells=[];for(let i=0;i<off;i++)cells.push('<div class="cday empty"></div>');
+ for(let d=1;d<=n;d++){const ds=m+'-'+String(d).padStart(2,'0'),its=calItems(ds),hp=hparts(ds),kinds=[...new Set(its.map(x=>x[0]))];
+  cells.push(`<button class="cday ${ds===today()?'td':''} ${ds===sel?'sel':''}" data-a="cday" data-d="${ds}"><span class="gd">${d}</span><span class="hd">${hp.d}</span><span class="cdots">${kinds.map(k=>`<i class="k-${k}"></i>`).join('')}</span></button>`)}
+ const its=calItems(sel),lbl={task:'Task',work:'Work',goal:'Goal',money:'Money',video:'Video',deen:'Deen'},hs=hparts(sel);
+ return frame(band('التَّقْوِيم','Calendar','Tasks, work, follow-ups, payments, goals and Islamic dates in one view')+
+ `<div class="row between" style="margin-bottom:12px"><button class="btn sm ghost" data-a="cmon" data-n="-1" aria-label="Previous month">‹</button><b>${h(first.toLocaleDateString('en-GB',{month:'long',year:'numeric'}))} <span class="mut small">· ${h(HMONTHS[hparts(m+'-15').m-1]||'')}</span></b><button class="btn sm ghost" data-a="cmon" data-n="1" aria-label="Next month">›</button></div>
+ <div class="cal">${['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=>`<div class="cdow">${d}</div>`).join('')}${cells.join('')}</div>
+ <div class="clegend">${Object.entries(lbl).map(([k,l])=>`<span><i class="k-${k}"></i>${l}</span>`).join('')}</div>
+ <div class="card" style="margin-top:14px"><h3><span>${h(fdate(sel))}</span><span class="mut small">${hs.d} ${h(HMONTHS[hs.m-1]||'')} ${hs.y||''}</span></h3><ul class="list">${its.map(([k,t,dn])=>`<li class="${dn?'done':''}"><i class="cdot k-${k}"></i><span class="grow t">${h(t)}</span><span class="tag">${lbl[k]}</span></li>`).join('')||'<li class="empty">Nothing planned.</li>'}</ul>
+ <form class="row" data-f="calTask" data-d="${sel}" style="margin-top:10px"><input name="title" required maxlength="160" placeholder="Add a task for this day" class="grow"><input name="time" type="time" style="width:auto" aria-label="Time"><button class="btn sm">Add</button></form></div>`)};
+
+/* ---------- Voice notes ---------- */
+const VN={rec:null,chunks:[],url:{},
+ async start(btn){if(!navigator.mediaDevices||!window.MediaRecorder)return toast('Voice recording is not supported in this browser');
+  try{const s=await navigator.mediaDevices.getUserMedia({audio:true});this.chunks=[];this.rec=new MediaRecorder(s);this.rec.ondataavailable=e=>e.data.size&&this.chunks.push(e.data);
+   this.rec.onstop=async()=>{s.getTracks().forEach(t=>t.stop());const blob=new Blob(this.chunks,{type:this.rec.mimeType||'audio/webm'}),id=uid();await idb.set('vn:'+id,blob);
+    S.notes.items.push({id,title:'Voice note '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}),body:'',tags:['voice'],kind:'note',date:today(),pin:false,voice:1,len:Math.round((Date.now()-this.t0)/1000)});this.rec=null;save('notes');toast('Voice note saved on this device')};
+   this.t0=Date.now();this.rec.start();render()}catch(e){toast('Microphone permission was not given')}},
+ stop(){if(this.rec)this.rec.stop()},
+ async play(id){const b=await idb.get('vn:'+id);if(!b)return toast('This voice note is on another device');if(!this.url[id])this.url[id]=URL.createObjectURL(b);const a=document.querySelector('audio[data-vn="'+id+'"]');if(a){a.src=this.url[id];a.hidden=false;a.play().catch(()=>{})}},
+ dictate(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition;if(!SR)return toast('Dictation is not supported here — try Chrome');const r=new SR();r.lang=st().dictLang||'en-US';r.interimResults=false;r.continuous=false;
+  const ta=document.querySelector('form[data-f=note] textarea[name=body]');r.onresult=e=>{const t=[...e.results].map(x=>x[0].transcript).join(' ');if(ta){ta.value=(ta.value?ta.value+' ':'')+t;ta.focus()}};r.onerror=()=>toast('Could not hear — try again');r.onend=()=>{const b=$('#dictbtn');if(b)b.textContent='🗣 Dictate'};r.start();const b=$('#dictbtn');if(b)b.textContent='Listening…'}
+};
+
 /* ---------------- look switch & menu ---------------- */
 const styleSwitch=()=>{const s=st();return`<b>Design</b><div class="seg" role="group" aria-label="Design"><button data-a="look" data-k="style" data-v="mushaf" class="${s.style!=='blue'?'on':''}">Mushaf</button><button data-a="look" data-k="style" data-v="blue" class="${s.style==='blue'?'on':''}">Blue</button></div><div class="seg" role="group" aria-label="Day or night"><button data-a="look" data-k="theme" data-v="auto" class="${(s.theme||'auto')==='auto'?'on':''}">Auto</button><button data-a="look" data-k="theme" data-v="light" class="${s.theme==='light'?'on':''}">Day</button><button data-a="look" data-k="theme" data-v="dark" class="${s.theme==='dark'?'on':''}">Night</button></div>`};
 function openSheet(){closeSheet();const d=document.createElement('div');d.className='sheet';d.id='sheet';const sc=Sync.cfg||{};
@@ -811,6 +918,15 @@ const busy=async(btn,fn)=>{if(btn){btn.disabled=true}try{await fn()}catch(e){toa
 const A={
  go(d){location.hash='#'+d.v},
  menu(){openSheet()},
+ focus(d){const t=d.id?(S.work.tasks||[]).find(x=>x.id===d.id):null;FT.start({min:num(d.v)||num(st().focusMin)||25,title:t?t.title:'Focus session',space:t?t.space:'',tid:t?t.id:''})},
+ ftpause(){FT.pause()},ftstop(){FT.stop(true)},
+ qadadone(d){const q=S.daily.qada;q.done[d.k]=num(q.done[d.k])+1;(q.log=q.log||[]).push({k:d.k,date:today()});save('daily');toast('May Allah accept it')},
+ qadaundo(d){const q=S.daily.qada;q.done[d.k]=Math.max(0,num(q.done[d.k])-1);save('daily')},
+ tahajjud(d){const t=S.daily.tahajjud=S.daily.tahajjud||{};t[d.d]=!t[d.d];save('daily')},
+ sfast(d){const f=S.daily.sfast=S.daily.sfast||{};f[d.d]=!f[d.d];save('daily');if(f[d.d])toast('Intention saved — reminder the evening before')},
+ vdelv(d){const v=S.goals.vision;v[d.k]=(v[d.k]||[]).filter(x=>x.id!==d.id);save('goals')},
+ cday(d){ui.cd=d.d;render()},cmon(d){const x=parseD((ui.cm||today().slice(0,7))+'-01');x.setMonth(x.getMonth()+num(d.n));ui.cm=dkey(x).slice(0,7);render()},
+ vnrec(d,b){VN.start(b)},vnstop(){VN.stop()},vnplay(d){VN.play(d.id)},dictate(){VN.dictate()},
  wtab(d){ui.wt=d.v;render();scrollTo(0,0)},wgo(d){ui.wt=d.v==='today'?'today':d.v;if(ui.view!=='work'){gateSeen.work=1;location.hash='#work'}else render()},
  wchk(d){const c=S.daily.wchk=S.daily.wchk||{},x=c[today()]=c[today()]||{};x[d.id]=!x[d.id];save('daily')},
  wsheet(d){openWSheet(d.v)},sall(){ui.sall=1;render()},
@@ -917,6 +1033,8 @@ const F={
  camplog(v,f){const c=W().campaigns.find(x=>x.id===f.dataset.id);if(!c)return;c.log=c.log||{};c.log[today()]={spend:num(v.spend),leads:num(v.leads),note:(v.note||'').trim()};const k=S.daily.wchk=S.daily.wchk||{},x=k[today()]=k[today()]||{};if(W().campaigns.filter(z=>z.status==='active').every(z=>z.log&&z.log[today()]))x.ads=1;save('work','daily');toast('Saved for today')},
  sale(v){W().sales.push({id:uid(),date:v.date||today(),product:v.product.trim(),qty:num(v.qty),price:num(v.price),total:num(v.qty)*num(v.price),cur:v.cur,customer:(v.customer||'').trim()});if((v.date||today())===today()){const k=S.daily.wchk=S.daily.wchk||{},x=k[today()]=k[today()]||{};x.sales=1}save('work','daily');toast('Sale added')},
  ximport(v){XI.run(v)},
+ vision(v,f){const vv=S.goals.vision=S.goals.vision||{y1:[],y3:[],y5:[]};(vv[f.dataset.k]=vv[f.dataset.k]||[]).push({id:uid(),t:v.t.trim(),area:v.area||''});save('goals')},
+ calTask(v,f){S.tasks.items.push({id:uid(),title:v.title.trim(),slot:hrSlot(),repeat:'once',date:f.dataset.d,time:v.time||'',done:{}});save('tasks');toast('Added to '+fdate(f.dataset.d))},
  intent(v){S.daily.intention[today()]=v.v.trim();save('daily');toast('Intention saved')},
  task(v){S.tasks.items.push({id:uid(),title:v.title.trim(),slot:v.slot,repeat:v.repeat,date:v.date||today(),time:v.time||'',done:{}});save('tasks');toast('Task added')},
  dhikr(v){const id=uid();S.daily.dhikr.items.push({id,name:v.name.trim(),ar:(v.ar||'').trim(),target:Math.max(1,num(v.target))});ui.dk=id;save('daily')},
@@ -945,6 +1063,8 @@ document.addEventListener('change',e=>{const el=e.target;if(el.dataset.c==='bsta
  if(el.dataset.c==='ximport'&&el.files[0]){XI.read(el.files[0])}
  if(el.dataset.c==='qsur'){A.qgo({v:(C.surahPages||[])[+el.value-1]||1})}
  if(el.dataset.c==='qjuz'){A.qgo({v:(C.juzPages||[])[+el.value-1]||1})}
+ if(el.dataset.c==='qadaowe'){const q=S.daily.qada=S.daily.qada||{owe:{},done:{}};q.owe[el.dataset.k]=Math.max(0,num(el.value));save('daily')}
+ if(el.dataset.c==='dictlang'){st().dictLang=el.value;save('settings')}
  if(el.dataset.c==='reciter'){st().reciter=el.value;save('settings')}
  if(el.dataset.c==='bknew'&&el.files[0]){Reader.addFromFile(el.files[0]).catch(e=>toast(e.message))}
  if(el.dataset.c==='bkfile'&&el.files[0]){Reader.attach(el.dataset.id,el.files[0]).then(k=>{if(k){render();Reader.open(el.dataset.id)}}).catch(e=>toast(e.message))}
@@ -967,7 +1087,7 @@ function checkLock(){if(!st().pin||unlocked()||$('.lock'))return;const o=documen
 (async()=>{
  applyLoaded(await idb.get('state'));
  await Promise.all([Sync.load(),Backup.load(),Notify.load(),Reader.load(),Q.load(),QT.load()]);
- setNav(navOpen);route();checkLock();Notify.plan();await Sync.run();seedOnce();render();
+ setNav(navOpen);FT.load();route();checkLock();Notify.plan();await Sync.run();seedOnce();render();
  try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>render())}catch(e){}
  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
  setInterval(()=>{if(!typing()&&(ui.view==='home'||ui.view==='prayer'))render()},60000);
