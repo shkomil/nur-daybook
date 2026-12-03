@@ -1,5 +1,5 @@
 /* Nur service worker: keeps the app working offline. Bump VERSION on every release. */
-const VERSION='nur-v1.3.0';
+const VERSION='nur-v2.0.0';
 const FILES=['./','index.html','app.css','app.js','content.js','manifest.webmanifest','jszip.min.js','epub.min.js','pdf.min.js','pdf.worker.min.js',
  'icon-192.png','icon-512.png','icon-180.png',
  'amiri-arabic-400-normal.woff2','amiri-arabic-700-normal.woff2','amiri-latin-400-normal.woff2',

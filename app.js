@@ -19,17 +19,18 @@ const httpsOnly=u=>/^https:\/\//i.test(u||'')?u:'';
 const clone=o=>JSON.parse(JSON.stringify(o));
 const C=window.NUR||{ayat:[],hadith:[],names:[],adhkar:[]};
 
-const SECS=['settings','tasks','daily','money','goals','books','videos','notes'];
-const CATS=['Food','Groceries','Transport','Rent & bills','Family','Sadaqah & charity','Health','Education','Shopping','Phone & internet','Travel','Other'];
+const SECS=['settings','tasks','daily','money','goals','books','videos','notes','work'];
+const CATS_DEF=['Rent & bills','Daily (meals, transport)','Groceries','Family','Sadaqah & charity','Health','Education','Shopping','Phone & internet','Travel','Other'];const CATS=CATS_DEF;
 const CURS=['USD','AED','TJS'];
 const PRAY=[['fajr','Fajr','الفجر'],['dhuhr','Dhuhr','الظهر'],['asr','Asr','العصر'],['maghrib','Maghrib','المغرب'],['isha','Isha','العشاء']];
 const IVL=[1,2,4,7,15,30,60];
 const DEF={
- settings:{name:'',pin:'',theme:'auto',style:'mushaf',city:{name:'Dubai',lat:25.2048,lng:55.2708,tz:4,fajr:18.2,isha:18.2},base:'USD',rates:{USD:1,AED:3.6725,TJS:10.9},incomeTarget:0,budget:0,catBudgets:{},sadaqahPct:2.5,sources:['Offline job','Online work'],reciter:'afs',readTarget:12,quranTarget:2},
+ settings:{name:'',pin:'',theme:'auto',style:'mushaf',gate:'always',plan:{inc:[{name:'Online — Alichon Group',amt:4000,cur:'TJS'},{name:'Offline — Dubai job',amt:5000,cur:'AED'}],exp:[{cat:'Rent & bills',amt:800,cur:'AED'},{cat:'Daily (meals, transport)',amt:1200,cur:'AED'}],save:{amt:3000,cur:'AED'}},city:{name:'Dubai',lat:25.2048,lng:55.2708,tz:4,fajr:18.2,isha:18.2},base:'USD',rates:{USD:1,AED:3.6725,TJS:10.9},incomeTarget:0,budget:0,catBudgets:{},sadaqahPct:2.5,sources:['Offline job','Online work'],reciter:'afs',readTarget:12,quranTarget:2},
  tasks:{items:[]},
  daily:{prayers:{},dhikr:{items:[{id:'istighfar',name:'Astaghfirullah',ar:'أَسْتَغْفِرُ اللَّهَ',target:100},{id:'subhan',name:'SubhanAllah',ar:'سُبْحَانَ اللَّهِ',target:33},{id:'hamd',name:'Alhamdulillah',ar:'الْحَمْدُ لِلَّهِ',target:33},{id:'takbir',name:'Allahu Akbar',ar:'اللَّهُ أَكْبَرُ',target:34}],log:{}},quran:{},intention:{},adhkar:{}},
  money:{tx:[],debts:[],savings:[]},
- goals:{items:[]},books:{items:[]},videos:{items:[]},notes:{items:[]}
+ goals:{items:[]},books:{items:[]},videos:{items:[]},notes:{items:[]},
+ work:{spaces:[],tasks:[],targets:[],pipe:[]}
 };
 let S={},U={};
 for(const k of SECS){S[k]=clone(DEF[k]);U[k]=0}
@@ -146,6 +147,7 @@ const Notify={timers:[],on:false,
   at(t.fajr+off+30,()=>{if(!adhDone('m'))this.show('Morning adhkar','Begin your day with the remembrance of Allah.')});
   at(t.asr+off+30,()=>{if(!adhDone('e'))this.show('Evening adhkar','A few minutes of evening adhkar.')});
   for(const tk of todays())if(tk.time&&!isDone(tk,today())){const[H,M]=tk.time.split(':').map(Number);at(H*60+M,()=>this.show('Task: '+tk.title,'Scheduled for '+tk.time))}
+  for(const wt of S.work.tasks)if(wt.time&&wt.status!=='done'&&wt.due===today()){const[H,M]=wt.time.split(':').map(Number);at(H*60+M,()=>this.show('Work: '+wt.title,spaceName(wt.space)+' · '+wt.time))}
   at(20*60,()=>{const n=dlog().istighfar||0,it=S.daily.dhikr.items.find(i=>i.id==='istighfar');if(it&&n<it.target)this.show('Istighfar','You have '+n+' of '+it.target+' today. A few minutes before sleep?')});
   at(24*60+1,()=>{render();this._plan()})}
 };
@@ -161,7 +163,7 @@ if('serviceWorker'in navigator&&location.protocol!=='file:')addEventListener('lo
 const st=()=>S.settings;
 const rate=c=>num(st().rates[c])||1;
 const toBase=(a,c)=>num(a)/rate(c)*rate(st().base);
-const money=(v,c=st().base)=>{try{return new Intl.NumberFormat('en',{style:'currency',currency:c,maximumFractionDigits:v%1?2:0}).format(v)}catch(e){return c+' '+Math.round(v)}};
+const money=(v,c=st().base)=>{if(typeof HIDE!=='undefined'&&HIDE)return'•••••';try{return new Intl.NumberFormat('en',{style:'currency',currency:c,maximumFractionDigits:v%1?2:0}).format(v)}catch(e){return c+' '+Math.round(v)}};
 function monthSum(m){const tx=S.money.tx.filter(t=>String(t.date).startsWith(m));let inc=0,exp=0,sad=0;const cat={},src={};
  for(const t of tx){const v=toBase(t.amount,t.cur);if(t.type==='income'){inc+=v;src[t.cat]=(src[t.cat]||0)+v}else{exp+=v;cat[t.cat]=(cat[t.cat]||0)+v;if(t.cat==='Sadaqah & charity')sad+=v}}
  return{tx,inc,exp,sad,cat,src}}
@@ -206,8 +208,8 @@ const dayNo=()=>Math.floor(parseD(today()).getTime()/864e5+0.5);
 const pick=(arr,salt=0)=>arr.length?arr[(dayNo()+salt)%arr.length]:null;
 
 /* ---------------- view helpers ---------------- */
-const PIN=['home','today','prayer','dhikr','goals'];
-const NAV=[['home','Home','الرئيسية'],['today','Today','اليوم'],['prayer','Prayer','الصلاة'],['dhikr','Adhkar','الأذكار'],['quran','Quran','القرآن'],['money','Money','المال'],['goals','Goals','الأهداف'],['reading','Reading','القراءة'],['videos','Videos','المراجعة'],['notes','Notes','المذكرات'],['setup','Settings','الإعدادات']];
+const PIN=['home','today','dhikr','work'];
+const NAV=[['home','Home','الرئيسية'],['today','Today','اليوم'],['prayer','Prayer','الصلاة'],['dhikr','Adhkar','الأذكار'],['quran','Quran','القرآن'],['work','Work','العمل'],['money','Money','المال'],['goals','Goals','الأهداف'],['reading','Reading','القراءة'],['videos','Videos','المراجعة'],['notes','Notes','المذكرات'],['review','Weekly review','المحاسبة'],['setup','Settings','الإعدادات']];
 const opt=(arr,sel)=>arr.map(a=>{const[v,l]=Array.isArray(a)?a:[a,a];return`<option value="${h(v)}"${v===sel?' selected':''}>${h(l)}</option>`}).join('');
 const barH=(p,cls='')=>`<div class="bar ${cls}"><i style="width:${p.toFixed(1)}%"></i></div>`;
 const star=(cls='orn')=>`<svg class="${cls}" aria-hidden="true"><use href="#star"/></svg>`;
@@ -232,7 +234,7 @@ function prayRow(d=today()){const np=nextPrayer(),t=ptimes(parseD(d)),p=prayed(d
 /* ---------------- views ---------------- */
 const V={};
 V.home=()=>{const n=new Date(),name=st().name,np=nextPrayer(),tt=todays(),dn=tt.filter(t=>isDone(t,today())).length,od=overdue(),ms=monthSum(today().slice(0,7)),vd=videosDue();
- const inten=S.daily.intention[today()]||'',fri=n.getDay()===5,sadGoal=ms.inc*num(st().sadaqahPct)/100,bud=num(st().budget),bp=pct(ms.exp,bud);
+ const inten=S.daily.intention[today()]||'',fri=n.getDay()===5,sadGoal=ms.inc*num(st().sadaqahPct)/100,bud=planTotals().exp||num(st().budget),bp=pct(ms.exp,bud);
  const reading=S.books.items.filter(b=>b.status==='reading').slice(0,2),goals=S.goals.items.filter(g=>!g.done).slice(0,4);
  const nm=pick(C.names),w=adhNow(),bkOld=SECS.some(k=>U[k])&&Date.now()-(Backup.lastAt||0)>7*864e5;
  return frame(`<p class="basmala ar" lang="ar">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</p>`+
@@ -251,11 +253,13 @@ V.home=()=>{const n=new Date(),name=st().name,np=nextPrayer(),tt=todays(),dn=tt.
  <div class="card"><h3>Today's intention</h3><form data-f="intent" class="row"><input name="v" class="grow" maxlength="200" placeholder="My niyyah for today…" value="${h(inten)}"><button class="btn sm">Save</button></form></div>
  <div class="card"><h3>Today <a href="#today">Open</a></h3><div class="row between"><span class="big">${dn}<span class="mut" style="font-size:.5em"> / ${tt.length}</span></span><span class="mut small">tasks done</span></div>${barH(pct(dn,tt.length))}
   <ul class="list">${tt.filter(t=>!isDone(t,today())).slice(0,4).map(t=>`<li><button class="ck" data-a="tdone" data-id="${t.id}" aria-label="Done">✓</button><span class="grow">${h(t.title)}</span><span class="tag">${h(t.slot)}</span></li>`).join('')||'<li class="empty">All clear for today.</li>'}</ul></div>
+ <div class="card"><h3>Work today <a href="#work">Open</a></h3>${(()=>{const o=S.work.tasks.filter(t=>t.status!=='done'&&(!t.due||t.due<=today()));return`<div class="row between"><span class="big">${o.length}</span><span class="mut small">work tasks due</span></div><ul class="list">${o.slice(0,3).map(t=>`<li><button class="ck" data-a="wdone" data-id="${t.id}" aria-label="Done">✓</button><span class="grow">${h(t.title)}</span>${t.prio==='high'?'<span class="tag r">high</span>':''}</li>`).join('')||'<li class="empty">Nothing due.</li>'}</ul>`})()}</div>
+ <div class="card"><h3>Habits <a href="#today">Open</a></h3>${(()=>{const L=habits(),d=L.filter(x=>habitDone(x,today())).length;return`<div class="row between"><span class="big">${d}<span class="mut" style="font-size:.5em"> / ${L.length}</span></span><span class="mut small">kept today</span></div>${barH(pct(d,L.length))}<div class="chips" style="margin-top:6px">${L.map(x=>`<span class="tag ${habitDone(x,today())?'t':''}">${habitDone(x,today())?'✓ ':''}${h(x.name)}</span>`).join('')}</div>`})()}</div>
  <div class="card"><h3>Dhikr today <a href="#dhikr">Count</a></h3>${S.daily.dhikr.items.slice(0,4).map(i=>{const c=dlog()[i.id]||0;return`<div class="row between small"><b>${h(i.name)}</b><span class="mut">${c} / ${i.target}</span></div>${barH(pct(c,i.target))}`}).join('')}
   <div class="row between small" style="margin-top:6px"><b>Quran pages</b><span class="mut">${num(S.daily.quran[today()])} / ${num(st().quranTarget)}</span></div></div>
  <div class="card"><h3>This month <a href="#money">Money</a></h3>
-  <div class="row between"><span class="mut small">Income</span><b>${money(ms.inc)}</b></div>${st().incomeTarget?barH(pct(ms.inc,st().incomeTarget))+`<div class="mut small">${Math.round(pct(ms.inc,st().incomeTarget))}% of ${money(num(st().incomeTarget))} target</div>`:''}
-  <div class="row between" style="margin-top:8px"><span class="mut small">Spent</span><b>${money(ms.exp)}</b></div>${bud?barH(bp,bp>=100?'over':bp>=80?'warn':''):''}
+  <div class="row between"><span class="mut small">Income</span><b>${money(ms.inc)}</b></div>${(()=>{const pt=planTotals();return pt.inc?barH(pct(ms.inc,pt.inc))+`<div class="mut small">${Math.round(pct(ms.inc,pt.inc))}% of planned ${money(pt.inc)}</div>`:''})()}
+  <div class="row between" style="margin-top:8px"><span class="mut small">Spent</span><b>${money(ms.exp)}</b></div>${(()=>{const pt=planTotals();return pt.exp?barH(pct(ms.exp,pt.exp),ms.exp>pt.exp?'over':ms.exp>pt.exp*.85?'warn':''):''})()}
   <div class="row between" style="margin-top:8px"><span class="mut small">Sadaqah given</span><b style="color:var(--gold)">${money(ms.sad)}</b></div>${sadGoal?barH(pct(ms.sad,sadGoal),'warn')+`<div class="mut small">Goal ${money(sadGoal)} (${st().sadaqahPct}% of income)</div>`:''}</div>
  <div class="card"><h3>Goals <a href="#goals">All</a></h3>${goals.map(g=>`<div class="row between small"><b>${h(g.title)}</b><span class="tag">${h(g.horizon)}</span></div>${barH(goalPct(g))}`).join('')||'<p class="empty">Add your first goal.</p>'}</div>
  <div class="card"><h3>Watch again <a href="#videos">Videos</a></h3>${vd.slice(0,4).map(v=>`<div class="row" style="padding:4px 0"><span class="grow">${h(v.title)}</span><button class="btn sm ghost" data-a="vdone" data-id="${v.id}">Watched</button></div>`).join('')||'<p class="empty">Nothing due today.</p>'}</div>
@@ -276,6 +280,7 @@ V.today=()=>{const d=today(),tt=todays(),od=overdue(),up=S.tasks.items.filter(t=
  <label>Date<input type="date" name="date" value="${d}"></label><label>Reminder time<input type="time" name="time"></label><button class="btn">Add task</button></form></div>`+
  (od.length?`<div class="card" style="margin-bottom:16px;border-color:var(--red)"><h3>Missed <button class="btn sm" data-a="moveall">Move all to today</button></h3><ul class="list">${od.map(t=>row(t,t.date,`<span class="tag r">${h(fdate(t.date))}</span><button class="btn sm ghost" data-a="tmove" data-id="${t.id}">Today</button>`)).join('')}</ul></div>`:'')+
  `<div class="grid">${slot('morning','الصباح')}${slot('afternoon','الظهيرة')}${slot('night','المساء')}</div>
+ <div class="g2" style="margin-top:16px">${habitsCard()}${muhasabaCard()}</div>
  <div class="card" style="margin-top:16px"><h3>Upcoming</h3><ul class="list">${up.map(t=>row(t,t.date,`<span class="tag a">${h(fdate(t.date))}</span>`)).join('')||'<li class="empty">No upcoming tasks. Add one with a future date.</li>'}</ul></div>`)};
 const hrSlot=()=>{const H=new Date().getHours();return H<12?'morning':H<17?'afternoon':'night'};
 
@@ -306,26 +311,6 @@ V.dhikr=()=>{const items=S.daily.dhikr.items,it=items.find(i=>i.id===ui.dk)||ite
   <div class="tap">${marker(i+1)}<button class="btn sm ${full?'gold':''}" data-a="adhinc" data-w="${w}" data-id="${a.id}">${full?'Done ✓':'Tap'} · ${c}/${a.n}</button>${c?`<button class="x" data-a="adhdec" data-w="${w}" data-id="${a.id}" aria-label="Undo one">↺</button>`:''}</div></div>`}).join('')}
  <p class="mut small" style="margin:10px 0 0">Arabic text with short meanings in plain words. Check against your own mushaf or book of adhkar.</p></div>`+
  counter+`<div class="card" style="margin-top:16px"><h3>Add a dhikr counter</h3><form class="f" data-f="dhikr"><label>Name<input name="name" required maxlength="60" placeholder="e.g. La ilaha illallah"></label><label>Arabic (optional)<input name="ar" dir="rtl" maxlength="120"></label><label>Daily target<input name="target" type="number" min="1" value="100"></label><button class="btn">Add</button></form></div>`)};
-
-V.money=()=>{const m=ui.month,ms=monthSum(m),base=st().base,bud=num(st().budget),bp=pct(ms.exp,bud),sadGoal=ms.inc*num(st().sadaqahPct)/100;
- const mlabel=parseD(m+'-01').toLocaleDateString('en-GB',{month:'long',year:'numeric'}),cats=Object.entries(ms.cat).sort((a,b)=>b[1]-a[1]),cb=st().catBudgets||{},debts=S.money.debts.filter(x=>!x.settled);
- return frame(band('المَال','Money',`All totals in ${h(base)} · rates editable in Settings`)+
- `<div class="row" style="justify-content:center;margin-bottom:16px"><button class="btn sm ghost" data-a="mprev" aria-label="Previous month">‹</button><b style="min-width:150px;text-align:center">${h(mlabel)}</b><button class="btn sm ghost" data-a="mnext" aria-label="Next month">›</button></div>`+
- (bud&&bp>=80?`<div class="alert ${bp>=100?'r':''}"><b>${bp>=100?'Over budget':'Close to your limit'}</b><span>${money(ms.exp)} of ${money(bud)} (${Math.round(bp)}%)</span></div>`:'')+
- `<div class="grid"><div class="card"><div class="mut small">Income</div><div class="big">${money(ms.inc)}</div>${st().incomeTarget?barH(pct(ms.inc,st().incomeTarget))+`<div class="mut small">${Math.round(pct(ms.inc,st().incomeTarget))}% of ${money(num(st().incomeTarget))} monthly target</div>`:'<div class="mut small">Set a monthly salary target in Settings</div>'}
- ${Object.entries(ms.src).map(([k,v])=>`<div class="row between small"><span>${h(k)}</span><b>${money(v)}</b></div>`).join('')}</div>
- <div class="card"><div class="mut small">Spent</div><div class="big">${money(ms.exp)}</div>${bud?barH(bp,bp>=100?'over':bp>=80?'warn':'')+`<div class="mut small">Budget ${money(bud)}</div>`:'<div class="mut small">Set a monthly budget in Settings</div>'}<div class="row between" style="margin-top:8px"><span class="mut small">Left after spending</span><b style="color:${ms.inc-ms.exp<0?'var(--red)':'var(--green2)'}">${money(ms.inc-ms.exp)}</b></div></div>
- <div class="card gold"><div class="mut small">Sadaqah & charity <span class="ar" lang="ar" style="color:var(--gold)">صدقة</span></div><div class="big" style="color:var(--gold)">${money(ms.sad)}</div>${sadGoal?barH(pct(ms.sad,sadGoal),'warn')+`<div class="mut small">Goal ${money(sadGoal)} · ${st().sadaqahPct}% of this month’s income</div>`:'<div class="mut small">Your goal appears once income is logged</div>'}<p class="small" style="margin:8px 0 0"><i>Charity never makes wealth less.</i> <span class="mut">— Muslim 2588</span></p></div></div>
- <div class="card" style="margin:16px 0"><h3>Add income or expense</h3><form class="f" data-f="tx"><label>Type<select name="type" data-c="txtype">${opt([['expense','Expense'],['income','Income']],'expense')}</select></label>
- <label>Amount<input name="amount" type="number" step="0.01" min="0" required inputmode="decimal"></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label>
- <label>Category<select name="cat" id="txcat">${opt(CATS,'Food')}</select></label><label>Date<input type="date" name="date" value="${m===today().slice(0,7)?today():m+'-01'}"></label><label>Note<input name="note" maxlength="120"></label><button class="btn">Add</button></form></div>
- <div class="g2"><div class="card"><h3>By category</h3>${cats.map(([k,v])=>{const lim=num(cb[k]),p=lim?pct(v,lim):pct(v,ms.exp);return`<div class="row between small"><b${k==='Sadaqah & charity'?' style="color:var(--gold)"':''}>${h(k)}</b><span>${money(v)}${lim?` <span class="mut">/ ${money(lim)}</span>`:''}</span></div>${barH(p,lim?(p>=100?'over':p>=80?'warn':''):'')}`}).join('')||'<p class="empty">No expenses this month.</p>'}</div>
- <div class="card"><h3>Transactions</h3><div class="scroll"><table><thead><tr><th>Date</th><th>What</th><th class="n">Amount</th><th></th></tr></thead><tbody>
- ${ms.tx.slice().sort((a,b)=>a.date<b.date?1:-1).map(t=>`<tr><td style="white-space:nowrap">${h(String(t.date).slice(5))}</td><td>${h(t.cat)}${t.note?`<div class="mut small">${h(t.note)}</div>`:''}</td><td class="n" style="color:${t.type==='income'?'var(--green2)':'inherit'}">${t.type==='income'?'+':'−'}${money(num(t.amount),t.cur)}</td><td><button class="x" data-a="txdel" data-id="${t.id}" aria-label="Delete">×</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty">Nothing logged yet.</td></tr>'}</tbody></table></div></div></div>
- <div class="g2" style="margin-top:16px"><div class="card"><h3>Lent & owed</h3><form class="f" data-f="debt"><label>Person<input name="person" required maxlength="60"></label><label>Direction<select name="dir">${opt([['lent','I lent them'],['owed','I owe them']],'lent')}</select></label><label>Amount<input name="amount" type="number" step="0.01" min="0" required></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label><label>Due<input type="date" name="due"></label><button class="btn">Add</button></form>
- <ul class="list" style="margin-top:10px">${debts.map(x=>`<li><span class="tag ${x.dir==='lent'?'t':'r'}">${x.dir==='lent'?'Owes me':'I owe'}</span><span class="grow">${h(x.person)}${x.due?` <span class="mut small">due ${h(fdate(x.due))}</span>`:''}</span><b>${money(num(x.amount),x.cur)}</b><button class="btn sm ghost" data-a="settle" data-id="${x.id}">Settled</button></li>`).join('')||'<li class="empty">No open debts.</li>'}</ul></div>
- <div class="card"><h3>Savings goals</h3><form class="f" data-f="saving"><label>For<input name="name" required maxlength="60" placeholder="e.g. Hajj, laptop"></label><label>Target<input name="target" type="number" min="1" required></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label><button class="btn">Add</button></form>
- ${S.money.savings.map(s=>`<div style="margin-top:14px"><div class="row between"><b>${h(s.name)}</b><span class="small">${money(num(s.saved),s.cur)} / ${money(num(s.target),s.cur)}</span></div>${barH(pct(num(s.saved),num(s.target)))}<form class="row" data-f="dep" data-id="${s.id}"><input name="v" type="number" step="0.01" placeholder="Add amount" class="grow" required><button class="btn sm">Add</button><button type="button" class="x" data-a="sdel" data-id="${s.id}" aria-label="Delete">×</button></form></div>`).join('')}</div></div>`)};
 
 V.goals=()=>{const hz=['daily','weekly','monthly','yearly','life'],list=S.goals.items.filter(g=>ui.gh==='all'||g.horizon===ui.gh);
  return frame(band('الأَهْدَاف','Goals & aims','Break big aims into steps. Progress fills as you tick them off.')+
@@ -375,13 +360,15 @@ V.setup=()=>{const s=st(),c=s.city,sc=Sync.cfg||{},ago=t=>t?new Date(t).toLocale
  :!Sync.key?`<p class="small">Signed in as <b>${h(sc.email)}</b>. Now enter your <b>encryption passphrase</b>. Your data is locked with it before it leaves this device. On your first device you are creating it, so write it down somewhere safe: <b>if it is lost, synced data cannot be recovered</b> (your device copy and backup files still work).</p><form class="f" data-f="sbpass"><label class="w">Passphrase (at least 10 characters)<input name="p" type="password" required minlength="10" autocomplete="new-password"></label><button class="btn">Unlock sync</button></form><button class="btn sm ghost" style="margin-top:10px" data-a="sbout">Sign out</button>`
  :`<p class="small">Signed in as <b>${h(sc.email)}</b>. Encrypted on this device before upload. Last sync: <b>${h(ago(Sync.last))}</b>.</p><div class="row"><button class="btn" data-a="sbnow">Sync now</button><button class="btn ghost" data-a="sbout">Sign out on this device</button></div>`;
  return frame(band('الإِعْدَادَات','Settings','You, security, sync, backups, location, currencies and targets')+
- `<div class="g2">
+ `<div class="card gold" style="margin-bottom:16px"><h3>Design</h3><div class="designs">${[['serene','Serene Blue','Calm sky-to-sea blue','linear-gradient(120deg,#163f73,#1f6fa8 55%,#2aa3a0)'],['dawn','Fajr Dawn','Dawn blue with rose and gold','linear-gradient(120deg,#2c3a78,#5868b0 45%,#d98a9c 80%,#f0c27b)'],['night','Night Sky','Deep navy with gentle gold','linear-gradient(130deg,#0b1a3d,#1b2b5e 60%,#2a2350)'],['mushaf','Mushaf','Cream paper, green and gold','linear-gradient(120deg,#0f4a37,#1d6b52 60%,#c9a443)']].map(([k,l,d,g])=>`<button data-a="look" data-k="style" data-v="${k}" class="${(s.style==='blue'?'serene':s.style||'mushaf')===k?'on':''}" aria-pressed="${(s.style||'mushaf')===k}"><div class="sw" style="background:${g}"></div><b>${l}</b><span>${d}</span></button>`).join('')}</div>
+ ${s.style!=='night'?`<div class="row" style="margin-top:12px"><span class="small mut" style="font-weight:700">Day or night</span><div class="seg" style="background:var(--paper);border:1px solid var(--line)">${[['auto','Auto'],['light','Day'],['dark','Night']].map(([v,l])=>`<button style="color:var(--ink)" data-a="look" data-k="theme" data-v="${v}" class="${(s.theme||'auto')===v?'on':''}">${l}</button>`).join('')}</div></div>`:''}</div>
+ <div class="g2">
  <div class="card gold"><h3>Sync between devices</h3>${syncCard}</div>
  <div class="card gold"><h3>Backup files</h3><p class="small">A backup file is your safety net, even if you lose the online database. Last backup on this device: <b>${h(ago(Backup.lastAt))}</b>.</p>
   <div class="row"><button class="btn" data-a="bk">Download backup</button>${Sync.key?'<button class="btn ghost" data-a="bkenc">Download locked backup</button>':''}</div>
   ${Backup.supported()?`<p class="small" style="margin-top:14px"><b>Automatic backup file</b> (laptop): Nur keeps one file on your computer up to date after every change.${Backup.handle?` Last written: <b>${h(ago(Backup.autoAt))}</b>.`:''}</p><div class="row">${!Backup.handle?'<button class="btn ghost" data-a="bkpick">Choose backup file</button>':Backup.perm!=='granted'?'<button class="btn gold" data-a="bkallow">Allow auto-backup</button><button class="btn ghost sm" data-a="bkpick">Change file</button>':'<span class="tag t">On</span><button class="btn ghost sm" data-a="bkpick">Change file</button>'}</div>`:'<p class="small mut" style="margin-top:12px">Automatic backup files work in Chrome or Edge on a laptop. On the phone, use Download backup and save it to Files or Google Drive.</p>'}
   <form class="f" data-f="restore" style="margin-top:14px"><label class="w">Restore from a backup file<input type="file" name="file" accept=".json,application/json" required></label><button class="btn ghost">Restore</button></form></div>
- <div class="card"><h3>You</h3><form class="f" data-f="prof"><label class="w">Your name<input name="name" value="${h(s.name)}" maxlength="60"></label><label>Monthly salary target (${h(s.base)})<input name="incomeTarget" type="number" min="0" value="${num(s.incomeTarget)}"></label><label>Monthly spending budget (${h(s.base)})<input name="budget" type="number" min="0" value="${num(s.budget)}"></label><label>Sadaqah goal (% of income)<input name="sadaqahPct" type="number" min="0" step="0.5" value="${num(s.sadaqahPct)}"></label><label>Books per year<input name="readTarget" type="number" min="0" value="${num(s.readTarget)}"></label><label>Quran pages per day<input name="quranTarget" type="number" min="0" value="${num(s.quranTarget)}"></label><label class="w">Income sources (comma separated)<input name="sources" value="${h(s.sources.join(', '))}"></label><label>Design<select name="style">${opt([['mushaf','Mushaf (cream, green, gold)'],['blue','Blue & White']],s.style||'mushaf')}</select></label><label>Day or night<select name="theme">${opt([['auto','Follow device'],['light','Day'],['dark','Night']],s.theme||'auto')}</select></label><button class="btn">Save</button></form></div>
+ <div class="card"><h3>You</h3><form class="f" data-f="prof"><label class="w">Your name<input name="name" value="${h(s.name)}" maxlength="60"></label><label>Sadaqah goal (% of income)<input name="sadaqahPct" type="number" min="0" step="0.5" value="${num(s.sadaqahPct)}"></label><label>Books per year<input name="readTarget" type="number" min="0" value="${num(s.readTarget)}"></label><label>Quran pages per day<input name="quranTarget" type="number" min="0" value="${num(s.quranTarget)}"></label><label>Reminders before sections<select name="gate">${opt([['always','Every time I open a section'],['daily','Once a day'],['off','Off']],s.gate||'always')}</select></label><button class="btn">Save</button></form></div>
  <div class="card"><h3>PIN lock</h3><p class="small mut">${s.pin?'A PIN is set. Nur asks for it each time it opens.':'Add a 4–8 digit PIN so Nur asks for it every time it opens.'}</p><form class="f" data-f="pin"><label>New PIN<input name="p1" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><label>Repeat PIN<input name="p2" inputmode="numeric" pattern="[0-9]{4,8}" type="password" autocomplete="new-password" required></label><button class="btn">${s.pin?'Change PIN':'Set PIN'}</button></form>${s.pin?'<button class="btn ghost sm" style="margin-top:10px" data-a="pinoff">Remove PIN</button>':''}
   <h3 style="margin-top:18px">Reminders</h3><p class="small mut">Prayer times, morning and evening adhkar, task times and an istighfar nudge at 8 PM. They work while Nur is open or running in the background; fully closed-app reminders come with the Android/iOS version.</p>${Notify.on?'<span class="tag t">On</span> <button class="btn sm ghost" data-a="noff">Turn off</button>':'<button class="btn sm" data-a="non">Turn on reminders</button>'}
   ${installEvt&&!standalone()?'<h3 style="margin-top:18px">Install</h3><button class="btn gold" data-a="install">Install Nur on this device</button>':!standalone()?'<p class="small mut" style="margin-top:14px"><b>Install:</b> on iPhone, tap Share → Add to Home Screen. On Android or a laptop, use the browser menu → Install app.</p>':''}</div>
@@ -509,12 +496,190 @@ V.quran=()=>{const r=st().reciter||'afs',a=Q.audio,n=Q.cur||1,S_=SUR[n-1]||['','
  <button class="btn sm ${i===n&&!a.paused?'gold':''}" data-a="qplay" data-n="${i}" aria-label="Play ${h(tr)}">${i===n&&!a.paused?'❚❚':'▶'}</button>
  ${Q.saved.has(k)?`<button class="btn sm ghost dl" data-a="qrm" data-n="${i}" title="Saved offline — tap to remove" aria-label="Remove download of ${h(tr)}">✓</button>`:`<button class="btn sm ghost dl" data-a="qdl" data-n="${i}" data-dlrow="${i}" aria-label="Download ${h(tr)}">${d!=null?d+'%':'↓'}</button>`}</li>`}).join('')||'<li class="empty">Nothing here yet.</li>'}</ul></div>`)};
 
+
+/* =========================================================
+   v2: Work, Money plan, habits, muhasaba, weekly review, quick add, intro reminders
+   ========================================================= */
+const cats=()=>{const s=st().cats&&st().cats.length?st().cats:CATS_DEF;const used=new Set(S.money.tx.filter(t=>t.type!=='income').map(t=>t.cat));return[...new Set([...s,...used])]};
+const incNames=()=>[...new Set([...(st().plan?.inc||[]).map(x=>x.name),'Bonus','Gift','Other income'])];
+const PAL=['#2563eb','#0ea5a4','#f59e0b','#e11d48','#8b5cf6','#10b981','#f97316','#0ea5e9','#d946ef','#84cc16','#64748b','#a16207'];
+let HIDE=false;try{HIDE=localStorage.getItem('nur-hide')==='1'}catch(e){}
+const weekStart=d=>{const x=parseD(d);const w=(x.getDay()+6)%7;x.setDate(x.getDate()-w);return dkey(x)};
+const gateFrame=(key,inner)=>inner;
+
+/* ---------- intro reminders (gates) ---------- */
+const GATED=['dhikr','work','money','quran','prayer','goals'];
+const gateSeen={};
+function gateOn(v){const m=st().gate||'always';if(m==='off'||!GATED.includes(v)||!(C.gates||{})[v])return false;if(gateSeen[v])return false;
+ if(m==='daily'){try{if(localStorage.getItem('nur-gate-'+v)===today())return false}catch(e){}}return true}
+function gateView(v){const g=C.gates[v],nm=(NAV.find(n=>n[0]===v)||[])[1]||'';
+ return frame(`<div class="gate"><p class="kind">Before you begin · ${h(nm)}</p><h1>${h(g.title)}</h1>
+ <div class="card gold verse" style="margin:18px 0"><span class="kind">Quran</span><p class="ar" lang="ar">${h(g.ar)}</p><p class="en">${h(g.en)}</p><div class="ref">${h(g.ref)}</div></div>
+ <ul class="gpoints">${g.points.map(p=>`<li>${h(p)}</li>`).join('')}</ul>
+ ${g.h?`<div class="card verse" style="margin:16px 0"><span class="kind">Hadith</span><p class="ar" lang="ar" style="font-size:24px">${h(g.h.ar)}</p><p class="en">${h(g.h.en)}</p><div class="ref">${h(g.h.ref)}</div></div>`:''}
+ <div class="row" style="justify-content:center;margin-top:18px"><button class="btn" data-a="gatego" data-v="${v}" style="min-width:220px">Bismillah — begin</button></div>
+ <p class="mut small" style="text-align:center">You can change how often this appears in Settings → Reminders before sections.</p></div>`)}
+
+/* ---------- habits ---------- */
+const HABITS_DEF=[{id:'quran',name:'Quran',auto:'quran'},{id:'adhm',name:'Morning adhkar',auto:'adhm'},{id:'adhe',name:'Evening adhkar',auto:'adhe'},{id:'ist',name:'Istighfar 100',auto:'ist'},{id:'arabic',name:'Arabic study (15 min)'},{id:'russian',name:'Russian practice'},{id:'english',name:'English speaking practice'}];
+const habits=()=>st().habits&&st().habits.length?st().habits:HABITS_DEF;
+function habitDone(hb,d){switch(hb.auto){case'quran':return num(S.daily.quran[d])>=Math.max(1,num(st().quranTarget));case'adhm':return adhList('m').every(a=>(adhLog('m',d)[a.id]||0)>=a.n);case'adhe':return adhList('e').every(a=>(adhLog('e',d)[a.id]||0)>=a.n);
+ case'ist':{const it=S.daily.dhikr.items.find(i=>i.id==='istighfar');return(dlog(d).istighfar||0)>=(it?it.target:100)}default:return!!((S.daily.habits||{})[d]||{})[hb.id]}}
+function habitStreak(hb){let n=0,d=today();if(!habitDone(hb,d))d=addDays(d,-1);while(habitDone(hb,d)&&n<999){n++;d=addDays(d,-1)}return n}
+function habitsCard(){const L=habits(),days=[...Array(7)].map((_,i)=>addDays(today(),i-6)),done=L.filter(x=>habitDone(x,today())).length;
+ return`<div class="card"><h3><span>Daily habits</span><span class="mut small">${done}/${L.length} today</span></h3>${barH(pct(done,L.length))}
+ <ul class="list">${L.map(x=>{const dn=habitDone(x,today());return`<li><button class="ck ${dn?'on':''}" ${x.auto?`data-a="go" data-v="${x.auto==='quran'||x.auto==='ist'?'dhikr':'dhikr'}" title="Counted automatically from Adhkar & Quran"`:`data-a="habit" data-id="${x.id}"`} aria-label="${h(x.name)}">✓</button><span class="grow"><span class="t">${h(x.name)}${x.auto==='quran'?' ('+num(st().quranTarget)+' pages)':''}</span>${x.auto?' <span class="tag t">auto</span>':''}</span>
+ <span class="dots" aria-label="Last 7 days">${days.map(d=>`<i class="${habitDone(x,d)?'on':''}"></i>`).join('')}</span><b class="small" title="Streak">${habitStreak(x)}🔥</b>${x.auto?'':`<button class="x" data-a="habitdel" data-id="${x.id}" aria-label="Remove habit">×</button>`}</li>`}).join('')}</ul>
+ <form class="row" data-f="habit" style="margin-top:8px"><input name="name" required maxlength="60" placeholder="Add a habit (e.g. Read 10 pages)" class="grow"><button class="btn sm">Add</button></form></div>`}
+
+/* ---------- muhasaba ---------- */
+function muhasabaCard(d=today()){const m=(S.daily.muhasaba||{})[d]||{},np=nextPrayer(),eve=np.nm>=np.t.maghrib||np.nm<np.t.fajr;
+ return`<div class="card ${eve?'gold':''}"><h3><span>Muhasaba · evening review <span class="ar" lang="ar" style="font-size:18px;color:var(--gold)">مُحَاسَبَة</span></span>${m.saved?'<span class="tag t">saved</span>':''}</h3>
+ <p class="mut small" style="margin-top:0">Take account of yourself before you are taken to account. A few honest lines each evening.</p>
+ <form class="f" data-f="muhasaba" data-d="${d}"><label class="w">Alhamdulillah for… (what went well today)<textarea name="shukr" maxlength="2000" style="min-height:60px">${h(m.shukr||'')}</textarea></label>
+ <label class="w">What I can do better<textarea name="improve" maxlength="2000" style="min-height:60px">${h(m.improve||'')}</textarea></label>
+ <label class="w">Astaghfirullah for…<input name="ist" maxlength="300" value="${h(m.ist||'')}"></label>
+ <label class="w">Intention for tomorrow<input name="tomorrow" maxlength="300" value="${h(m.tomorrow||'')}"></label>
+ <div class="w"><span class="small mut" style="font-weight:700">How was today?</span><div class="chips" style="margin-top:4px">${[1,2,3,4,5].map(n=>`<label class="chip ${num(m.rate)===n?'on':''}" style="display:inline-flex"><input type="radio" name="rate" value="${n}" ${num(m.rate)===n?'checked':''} style="position:absolute;opacity:0;width:1px;height:1px">${['😞','😐','🙂','😊','🤲'][n-1]}</label>`).join('')}</div></div>
+ <button class="btn">Save review</button></form></div>`}
+
+/* ---------- work ---------- */
+const STAGES=['Lead','Documents','Applied','Offer','Enrolled'];
+const W=()=>S.work;
+const spaceName=id=>(W().spaces.find(s=>s.id===id)||{}).name||'';
+V.work=()=>{const w=W(),sp=ui.ws||'all',inSp=x=>sp==='all'||x.space===sp,mk=today().slice(0,7),mo=pick(C.work||[]);
+ const tasks=w.tasks.filter(inSp),open=tasks.filter(t=>t.status!=='done').sort((a,b)=>({high:0,normal:1,low:2}[a.prio]-{high:0,normal:1,low:2}[b.prio])||((a.due||'9')<(b.due||'9')?-1:1)),done=tasks.filter(t=>t.status==='done').slice(-8).reverse();
+ const tg=w.targets.filter(inSp),pp=w.pipe.filter(inSp);
+ const trow=t=>{const od=t.due&&t.due<today()&&t.status!=='done';return`<li class="${t.status==='done'?'done':''}"><button class="ck ${t.status==='done'?'on':''}" data-a="wdone" data-id="${t.id}" aria-label="Done">✓</button><span class="grow"><span class="t">${h(t.title)}</span>
+ <div class="row small" style="gap:6px;margin-top:2px">${sp==='all'?`<span class="tag">${h(spaceName(t.space))}</span>`:''}${t.prio==='high'?'<span class="tag r">high</span>':''}${t.due?`<span class="tag ${od?'r':'a'}">${od?'overdue · ':''}${h(fdate(t.due))}${t.time?' '+h(t.time):''}</span>`:''}${t.note?`<span class="mut">${h(t.note)}</span>`:''}</div></span>
+ ${t.status==='todo'?`<button class="btn sm ghost" data-a="wstat" data-id="${t.id}" data-v="doing">Start</button>`:t.status==='doing'?'<span class="tag t">doing</span>':''}<button class="x" data-a="wdel" data-id="${t.id}" aria-label="Delete">×</button></li>`};
+ return frame(band('العَمَل','Work','Online and offline work, targets, tasks and reminders')+
+ (mo?`<div class="card gold verse" style="margin-bottom:18px"><span class="kind">For your work today</span><p class="ar" lang="ar">${h(mo.ar)}</p><p class="en">${h(mo.en)}</p><div class="ref">${h(mo.ref)}</div></div>`:'')+
+ `<div class="chips" style="margin-bottom:14px"><button class="chip ${sp==='all'?'on':''}" data-a="ws" data-v="all">All work</button>${w.spaces.map(s=>`<button class="chip ${sp===s.id?'on':''}" data-a="ws" data-v="${s.id}">${h(s.name)} <span class="mut small">· ${s.kind==='online'?'online':'offline'}</span></button>`).join('')}<button class="chip" data-a="wsadd">+ Workspace</button></div>
+ ${sp!=='all'?(()=>{const s=w.spaces.find(x=>x.id===sp);return s?`<p class="mut" style="margin-top:-4px">${h(s.about||'')}</p>`:''})():''}
+ <div class="g2"><div class="card"><h3><span>Tasks & reminders</span><span class="mut small">${open.length} open</span></h3>
+ <form class="f" data-f="wtask"><label class="w">Task<input name="title" required maxlength="160" placeholder="e.g. Launch Meta ad set for new intake"></label>
+ <label>Workspace<select name="space">${opt(w.spaces.map(s=>[s.id,s.name]),sp==='all'?(w.spaces[0]||{}).id:sp)}</select></label><label>Priority<select name="prio">${opt([['normal','Normal'],['high','High'],['low','Low']],'normal')}</select></label>
+ <label>Due date<input type="date" name="due" value="${today()}"></label><label>Remind at<input type="time" name="time"></label><button class="btn">Add</button></form>
+ <ul class="list" style="margin-top:10px">${open.map(trow).join('')||'<li class="empty">No open tasks. Well done.</li>'}</ul>
+ ${done.length?`<details style="margin-top:8px"><summary class="small mut">Done recently (${done.length})</summary><ul class="list">${done.map(trow).join('')}</ul></details>`:''}</div>
+ <div class="card"><h3><span>Targets this month</span><span class="mut small">${h(parseD(mk+'-01').toLocaleDateString('en-GB',{month:'long'}))}</span></h3>
+ ${tg.map(t=>{const v=num((t.log||{})[mk]),p=pct(v,num(t.target));return`<div style="margin:10px 0"><div class="row between small"><b>${h(t.name)}</b><span><b>${v}</b> / ${num(t.target)} ${h(t.unit||'')}</span></div>${barH(p,p>=100?'':'')}
+ <div class="row" style="gap:6px">${sp==='all'?`<span class="tag">${h(spaceName(t.space))}</span>`:''}<span class="grow"></span><button class="btn sm ghost" data-a="tgadd" data-id="${t.id}" data-n="-1" aria-label="Minus one">−1</button><button class="btn sm" data-a="tgadd" data-id="${t.id}" data-n="1" aria-label="Plus one">+1</button><button class="x" data-a="tgdel" data-id="${t.id}" aria-label="Delete target">×</button></div></div>`}).join('')||'<p class="empty">Add a monthly target (leads, campaigns, students applied…).</p>'}
+ <form class="f" data-f="target" style="margin-top:10px"><label class="w">New target<input name="name" required maxlength="80" placeholder="e.g. Students applied to universities"></label><label>Goal number<input name="target" type="number" min="1" required></label><label>Unit<input name="unit" maxlength="20" placeholder="students"></label><label>Workspace<select name="space">${opt(w.spaces.map(s=>[s.id,s.name]),sp==='all'?(w.spaces[0]||{}).id:sp)}</select></label><button class="btn sm">Add target</button></form></div></div>
+ <div class="card" style="margin-top:16px"><h3><span>Students & clients pipeline</span><span class="mut small">${pp.length} people</span></h3>
+ <div class="stages">${STAGES.map(s=>`<div><b>${pp.filter(p=>p.stage===s).length}</b><span>${s}</span></div>`).join('')}</div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Stage</th><th>Note</th><th>Updated</th><th></th></tr></thead><tbody>
+ ${pp.slice().sort((a,b)=>STAGES.indexOf(a.stage)-STAGES.indexOf(b.stage)).map(p=>`<tr><td><b>${h(p.name)}</b>${sp==='all'?`<div class="mut small">${h(spaceName(p.space))}</div>`:''}</td><td><select data-c="pstage" data-id="${p.id}" style="width:auto;min-height:36px;padding:4px 8px">${opt(STAGES,p.stage)}</select></td><td class="small">${h(p.note||'')}</td><td class="small mut" style="white-space:nowrap">${h(fdate(p.upd||today()))}</td><td><button class="x" data-a="pdel" data-id="${p.id}" aria-label="Delete">×</button></td></tr>`).join('')||'<tr><td colspan="5" class="empty">No one yet.</td></tr>'}</tbody></table></div>
+ <form class="f" data-f="pipe" style="margin-top:10px"><label>Name<input name="name" required maxlength="80"></label><label>Stage<select name="stage">${opt(STAGES,'Lead')}</select></label><label>Note<input name="note" maxlength="160" placeholder="University, country, phone…"></label><label>Workspace<select name="space">${opt(w.spaces.map(s=>[s.id,s.name]),sp==='all'?(w.spaces[0]||{}).id:sp)}</select></label><button class="btn sm">Add</button></form></div>
+ ${ui.wsadd||!w.spaces.length?`<div class="card" style="margin-top:16px"><h3>New workspace</h3><form class="f" data-f="space"><label>Name<input name="name" required maxlength="60"></label><label>Type<select name="kind">${opt([['online','Online'],['offline','Offline']],'online')}</select></label><label class="w">What you do there<input name="about" maxlength="200"></label><button class="btn sm">Add workspace</button></form></div>`:''}
+ ${sp!=='all'?`<p style="margin-top:14px"><button class="btn sm ghost" data-a="wsdel" data-id="${sp}">Remove this workspace</button></p>`:''}`)};
+
+/* ---------- money (plan, quick add, charts, table) ---------- */
+function planTotals(){const p=st().plan||{inc:[],exp:[]};const inc=(p.inc||[]).reduce((a,x)=>a+toBase(x.amt,x.cur),0),exp=(p.exp||[]).reduce((a,x)=>a+toBase(x.amt,x.cur),0),sv=p.save?toBase(p.save.amt,p.save.cur):0;return{inc,exp,sv}}
+function donut(entries){const tot=entries.reduce((a,e)=>a+e[1],0);if(!tot)return'<p class="empty">No spending yet this month.</p>';let off=0;const R=15.915;
+ const segs=entries.map(([k,v],i)=>{const p=v/tot*100,s=`<circle r="${R}" cx="21" cy="21" fill="none" stroke="${PAL[i%PAL.length]}" stroke-width="6" stroke-dasharray="${p.toFixed(2)} ${(100-p).toFixed(2)}" stroke-dashoffset="${(25-off).toFixed(2)}"><title>${h(k)}: ${Math.round(p)}%</title></circle>`;off+=p;return s}).join('');
+ return`<div class="donut"><svg viewBox="0 0 42 42" role="img" aria-label="Spending by category"><circle r="${R}" cx="21" cy="21" fill="none" stroke="var(--line)" stroke-width="6"/>${segs}<text x="21" y="22.5" text-anchor="middle" font-size="4" font-weight="700" fill="var(--ink)">${HIDE?'•••':h(money(tot).replace(/\.\d+$/,''))}</text></svg>
+ <ul class="legend">${entries.map(([k,v],i)=>`<li><i style="background:${PAL[i%PAL.length]}"></i><span class="grow">${h(k)}</span><b>${money(v)}</b><span class="mut small">${Math.round(v/tot*100)}%</span></li>`).join('')}</ul></div>`}
+function dailyBars(m,tx){const[y,mo]=m.split('-').map(Number),n=new Date(y,mo,0).getDate(),per=Array(n).fill(0);for(const t of tx)if(t.type!=='income'){const d=+String(t.date).slice(8,10);if(d)per[d-1]+=toBase(t.amount,t.cur)}
+ const mx=Math.max(1,...per),td=today().startsWith(m)?+today().slice(8,10):n,avg=per.slice(0,td).reduce((a,b)=>a+b,0)/Math.max(1,td);
+ return`<div class="dbars" aria-label="Spending per day">${per.map((v,i)=>`<i class="${i+1===td&&today().startsWith(m)?'td':''} ${v>avg*1.6&&v>0?'hi':''}" style="height:${Math.max(2,v/mx*100)}%" title="${i+1}: ${HIDE?'':money(v)}"></i>`).join('')}</div><div class="row between small mut"><span>1</span><span>Average per day: <b>${money(avg)}</b></span><span>${n}</span></div>`}
+V.money=()=>{const m=ui.month,ms=monthSum(m),base=st().base,p=st().plan||{inc:[],exp:[]},pt=planTotals(),mlabel=parseD(m+'-01').toLocaleDateString('en-GB',{month:'long',year:'numeric'});
+ const left=ms.inc-ms.exp,catE=Object.entries(ms.cat).sort((a,b)=>b[1]-a[1]),sadGoal=ms.inc*num(st().sadaqahPct)/100,debts=S.money.debts.filter(x=>!x.settled);
+ const f=ui.mf||{type:'all',cat:'',q:'',sort:'new'};let rows=ms.tx.filter(t=>(f.type==='all'||t.type===f.type)&&(!f.cat||t.cat===f.cat)&&(!f.q||(t.cat+' '+(t.note||'')).toLowerCase().includes(f.q.toLowerCase())));
+ rows.sort((a,b)=>f.sort==='old'?(a.date<b.date?-1:1):f.sort==='big'?toBase(b.amount,b.cur)-toBase(a.amount,a.cur):(a.date<b.date?1:a.date>b.date?-1:0));
+ const editing=ui.planEdit,qa=ui.qa||{type:'expense',cat:cats()[0]};
+ return frame(band('المَال','Money','Monthly plan, daily spending, charts and savings')+
+ `<div class="row between" style="margin-bottom:14px"><div class="row"><button class="btn sm ghost" data-a="mprev" aria-label="Previous month">‹</button><b style="min-width:140px;text-align:center">${h(mlabel)}</b><button class="btn sm ghost" data-a="mnext" aria-label="Next month">›</button></div>
+ <div class="row"><button class="btn sm ghost" data-a="hide" aria-pressed="${HIDE}">${HIDE?'👁 Show amounts':'🙈 Hide amounts'}</button><label class="row small" style="gap:6px">Totals in<select data-c="base" style="width:auto;min-height:36px;padding:4px 8px">${opt(CURS,base)}</select></label></div></div>
+ <div class="card gold quick" style="margin-bottom:16px"><div class="seg" style="margin-bottom:10px"><button data-a="qatype" data-v="expense" class="${qa.type==='expense'?'on':''}">Expense</button><button data-a="qatype" data-v="income" class="${qa.type==='income'?'on':''}">Income</button></div>
+ <form data-f="tx" class="qform"><input type="hidden" name="type" value="${qa.type}"><input type="hidden" name="date" value="${m===today().slice(0,7)?today():m+'-01'}">
+ <div class="row" style="gap:8px"><input name="amount" type="number" step="0.01" min="0" required inputmode="decimal" placeholder="0.00" class="amt" aria-label="Amount"><select name="cur" style="width:auto" aria-label="Currency">${opt(CURS,qa.cur||base)}</select></div>
+ <div class="chips" style="margin:10px 0">${(qa.type==='income'?incNames():cats()).map(c=>`<label class="chip ${((qa.type==='income'?qa.icat:qa.cat)||'')===c?'on':''}"><input type="radio" name="cat" value="${h(c)}" ${((qa.type==='income'?qa.icat:qa.cat)||'')===c?'checked':''} required style="position:absolute;opacity:0;width:1px;height:1px">${h(c)}</label>`).join('')}</div>
+ <div class="row"><input name="note" maxlength="120" placeholder="Note (optional)" class="grow"><button class="btn">Add ${qa.type}</button></div></form></div>
+ <div class="grid">
+ <div class="card"><div class="mut small">Income this month</div><div class="big">${money(ms.inc)}</div>${pt.inc?barH(pct(ms.inc,pt.inc))+`<div class="mut small">Planned ${money(pt.inc)}</div>`:''}</div>
+ <div class="card"><div class="mut small">Spent this month</div><div class="big" style="color:${pt.exp&&ms.exp>pt.exp?'var(--red)':'inherit'}">${money(ms.exp)}</div>${pt.exp?barH(pct(ms.exp,pt.exp),ms.exp>pt.exp?'over':ms.exp>pt.exp*.85?'warn':'')+`<div class="mut small">${ms.exp>pt.exp?'Over plan by '+money(ms.exp-pt.exp):money(pt.exp-ms.exp)+' left in plan'}</div>`:''}</div>
+ <div class="card"><div class="mut small">Left to save</div><div class="big" style="color:${left<0?'var(--red)':'var(--green2)'}">${money(left)}</div>${pt.sv?barH(pct(left,pt.sv))+`<div class="mut small">Savings plan ${money(pt.sv)}</div>`:''}</div>
+ <div class="card gold"><div class="mut small">Sadaqah & charity</div><div class="big" style="color:var(--gold)">${money(ms.sad)}</div>${sadGoal?barH(pct(ms.sad,sadGoal),'warn')+`<div class="mut small">Goal ${money(sadGoal)} · ${st().sadaqahPct}% of income</div>`:''}</div></div>
+ <div class="g2" style="margin-top:16px"><div class="card"><h3>Where the money went</h3>${donut(catE)}</div><div class="card"><h3>Spending per day</h3>${dailyBars(m,ms.tx)}</div></div>
+ <div class="card" style="margin-top:16px"><h3><span>Monthly plan</span><button class="btn sm ghost" data-a="planedit">${editing?'Done':'Edit plan'}</button></h3>
+ ${editing?`<form data-f="plan" class="planf"><b class="small">Income</b>${(p.inc||[]).map((x,i)=>`<div class="row"><input name="in_${i}" value="${h(x.name)}" class="grow" aria-label="Income name"><input name="ia_${i}" type="number" step="0.01" value="${num(x.amt)}" style="width:120px" aria-label="Amount"><select name="ic_${i}" style="width:auto" aria-label="Currency">${opt(CURS,x.cur)}</select><button type="button" class="x" data-a="plandel" data-k="inc" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}
+ <button type="button" class="btn sm ghost" data-a="planadd" data-k="inc">+ Income line</button>
+ <b class="small" style="margin-top:10px">Expenses</b>${(p.exp||[]).map((x,i)=>`<div class="row"><select name="ec_${i}" class="grow" aria-label="Category">${opt(cats(),x.cat)}</select><input name="ea_${i}" type="number" step="0.01" value="${num(x.amt)}" style="width:120px" aria-label="Amount"><select name="ecur_${i}" style="width:auto" aria-label="Currency">${opt(CURS,x.cur)}</select><button type="button" class="x" data-a="plandel" data-k="exp" data-i="${i}" aria-label="Remove">×</button></div>`).join('')}
+ <button type="button" class="btn sm ghost" data-a="planadd" data-k="exp">+ Expense line</button>
+ <b class="small" style="margin-top:10px">Savings each month</b><div class="row"><input name="sa" type="number" step="0.01" value="${num(p.save?.amt)}" style="width:140px" aria-label="Savings amount"><select name="sc" style="width:auto">${opt(CURS,p.save?.cur||'AED')}</select></div>
+ <b class="small" style="margin-top:10px">Categories (comma separated)</b><input name="cats" value="${h(cats().join(', '))}">
+ <button class="btn" style="margin-top:10px">Save plan</button></form>`:
+ `<div class="g2"><div><b class="small mut">Income</b>${(p.inc||[]).map(x=>{const act=ms.tx.filter(t=>t.type==='income'&&t.cat===x.name).reduce((a,t)=>a+toBase(t.amount,t.cur),0),pl=toBase(x.amt,x.cur);return`<div style="margin:8px 0"><div class="row between small"><b>${h(x.name)}</b><span>${money(act)} / ${money(num(x.amt),x.cur)}</span></div>${barH(pct(act,pl))}</div>`}).join('')||'<p class="empty">No income lines.</p>'}</div>
+ <div><b class="small mut">Expenses</b>${(p.exp||[]).map(x=>{const act=num(ms.cat[x.cat]),pl=toBase(x.amt,x.cur),pp=pct(act,pl);return`<div style="margin:8px 0"><div class="row between small"><b>${h(x.cat)}</b><span>${money(act)} / ${money(num(x.amt),x.cur)}</span></div>${barH(act>pl?100:pp,act>pl?'over':pp>85?'warn':'')}</div>`}).join('')||'<p class="empty">No expense lines.</p>'}
+ ${p.save?`<div style="margin:8px 0"><div class="row between small"><b>Savings</b><span>${money(Math.max(0,left))} / ${money(num(p.save.amt),p.save.cur)}</span></div>${barH(pct(left,toBase(p.save.amt,p.save.cur)))}</div>`:''}</div></div>`}</div>
+ <div class="card" style="margin-top:16px"><h3><span>All entries</span><span class="mut small">${rows.length} shown</span></h3>
+ <div class="row" style="margin-bottom:8px"><div class="chips">${[['all','All'],['expense','Expenses'],['income','Income']].map(([v,l])=>`<button class="chip ${f.type===v?'on':''}" data-a="mf" data-k="type" data-v="${v}">${l}</button>`).join('')}</div>
+ <select data-c="mfcat" style="width:auto;min-height:36px;padding:4px 8px" aria-label="Category filter"><option value="">All categories</option>${opt([...cats(),...incNames()],f.cat)}</select>
+ <select data-c="mfsort" style="width:auto;min-height:36px;padding:4px 8px" aria-label="Sort">${opt([['new','Newest'],['old','Oldest'],['big','Biggest']],f.sort)}</select>
+ <input id="mfq" type="search" placeholder="Search notes" value="${h(f.q)}" style="max-width:200px;min-height:36px;padding:4px 10px"></div>
+ <div class="scroll"><table><thead><tr><th>Date</th><th>Category</th><th>Note</th><th class="n">Amount</th><th></th></tr></thead><tbody id="mrows">
+ ${rows.map(t=>`<tr><td style="white-space:nowrap">${h(fdate(t.date))}</td><td>${h(t.cat)}</td><td class="small mut">${h(t.note||'')}</td><td class="n" style="color:${t.type==='income'?'var(--green2)':'inherit'};font-weight:700">${t.type==='income'?'+':'−'}${money(num(t.amount),t.cur)}${t.cur!==base?`<div class="mut small" style="font-weight:400">${money(toBase(t.amount,t.cur))}</div>`:''}</td><td><button class="x" data-a="txdel" data-id="${t.id}" aria-label="Delete">×</button></td></tr>`).join('')||'<tr><td colspan="5" class="empty">Nothing here.</td></tr>'}</tbody></table></div>
+ <details style="margin-top:10px"><summary class="small">Add with a different date</summary><form class="f" data-f="tx" style="margin-top:8px"><label>Type<select name="type" data-c="txtype">${opt([['expense','Expense'],['income','Income']],'expense')}</select></label><label>Amount<input name="amount" type="number" step="0.01" min="0" required></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label><label>Category<select name="cat" id="txcat">${opt(cats())}</select></label><label>Date<input type="date" name="date" value="${today()}"></label><label>Note<input name="note" maxlength="120"></label><button class="btn">Add</button></form></details></div>
+ <div class="g2" style="margin-top:16px"><div class="card"><h3>Savings goals</h3>
+ ${S.money.savings.map(s=>{const pp2=pct(num(s.saved),num(s.target)),mon=num(s.monthly),left2=num(s.target)-num(s.saved);return`<div style="margin-top:14px"><div class="row between"><b>${h(s.name)}</b><span class="small">${money(num(s.saved),s.cur)} / ${money(num(s.target),s.cur)}</span></div>${barH(pp2)}
+ <div class="mut small">${Math.round(pp2)}%${mon?` · ${money(mon,s.cur)} a month → about ${Math.max(0,Math.ceil(left2/mon))} months to go`:''}</div>
+ <form class="row" data-f="dep" data-id="${s.id}"><input name="v" type="number" step="0.01" placeholder="Add amount" class="grow" required><button class="btn sm">Add</button><button type="button" class="x" data-a="sdel" data-id="${s.id}" aria-label="Delete">×</button></form></div>`}).join('')||'<p class="empty">No savings goals yet.</p>'}
+ <form class="f" data-f="saving" style="margin-top:14px"><label>For<input name="name" required maxlength="60" placeholder="e.g. Hajj, home"></label><label>Target<input name="target" type="number" min="1" required></label><label>Monthly<input name="monthly" type="number" min="0"></label><label>Currency<select name="cur">${opt(CURS,'TJS')}</select></label><button class="btn sm">Add goal</button></form></div>
+ <div class="card"><h3>Lent & owed</h3><ul class="list">${debts.map(x=>`<li><span class="tag ${x.dir==='lent'?'t':'r'}">${x.dir==='lent'?'Owes me':'I owe'}</span><span class="grow">${h(x.person)}${x.due?` <span class="mut small">due ${h(fdate(x.due))}</span>`:''}</span><b>${money(num(x.amount),x.cur)}</b><button class="btn sm ghost" data-a="settle" data-id="${x.id}">Settled</button></li>`).join('')||'<li class="empty">No open debts.</li>'}</ul>
+ <form class="f" data-f="debt" style="margin-top:10px"><label>Person<input name="person" required maxlength="60"></label><label>Direction<select name="dir">${opt([['lent','I lent them'],['owed','I owe them']],'lent')}</select></label><label>Amount<input name="amount" type="number" step="0.01" min="0" required></label><label>Currency<select name="cur">${opt(CURS,base)}</select></label><label>Due<input type="date" name="due"></label><button class="btn sm">Add</button></form></div></div>`)};
+
+/* ---------- weekly review ---------- */
+V.review=()=>{const ws=ui.wk||weekStart(today()),days=[...Array(7)].map((_,i)=>addDays(ws,i)),past=days.filter(d=>d<=today());
+ const pr=days.reduce((a,d)=>a+pcount(d),0),adh=days.filter(d=>habitDone({auto:'adhm'},d)).length+days.filter(d=>habitDone({auto:'adhe'},d)).length,
+  ist=days.reduce((a,d)=>a+(dlog(d).istighfar||0),0),qp=days.reduce((a,d)=>a+num(S.daily.quran[d]),0),
+  tdone=S.tasks.items.reduce((a,t)=>a+days.filter(d=>t.done&&t.done[t.repeat==='once'?t.date:d]&&(t.repeat==='once'?t.date===d:dueOn(t,d))).length,0),
+  wdone=S.work.tasks.filter(t=>t.status==='done'&&t.doneAt&&days.includes(t.doneAt)).length,
+  spent=S.money.tx.filter(t=>t.type!=='income'&&days.includes(t.date)).reduce((a,t)=>a+toBase(t.amount,t.cur),0),
+  L=habits(),hb=L.length?Math.round(L.reduce((a,x)=>a+past.filter(d=>habitDone(x,d)).length,0)/Math.max(1,L.length*past.length)*100):0,
+  wk=(S.daily.weekly||{})[ws]||'';
+ const stat=(l,v,s)=>`<div class="card stat"><div class="mut small">${l}</div><div class="big">${v}</div>${s?`<div class="mut small">${s}</div>`:''}</div>`;
+ return frame(band('المُحَاسَبَة','Weekly review',`${h(fdate(days[0]))} – ${h(fdate(days[6]))}`)+
+ `<div class="row" style="justify-content:center;margin-bottom:14px"><button class="btn sm ghost" data-a="wkp" aria-label="Previous week">‹ Previous</button><button class="btn sm ghost" data-a="wkt">This week</button><button class="btn sm ghost" data-a="wkn" aria-label="Next week">Next ›</button></div>
+ <div class="grid">${stat('Prayers',pr+' / 35',Math.round(pr/35*100)+'%')}${stat('Adhkar sessions',adh+' / 14')}${stat('Istighfar',ist)}${stat('Quran pages',qp,'target '+num(st().quranTarget)*7)}${stat('Habits kept',hb+'%')}${stat('Tasks done',tdone+wdone,'daily '+tdone+' · work '+wdone)}${stat('Spent',money(spent))}</div>
+ <div class="card" style="margin-top:16px"><h3>Habits this week</h3><div class="scroll"><table class="wk"><thead><tr><th></th>${days.map(d=>`<th style="text-align:center">${h(parseD(d).toLocaleDateString('en-GB',{weekday:'short'}))}</th>`).join('')}</tr></thead><tbody>
+ ${L.map(x=>`<tr><td>${h(x.name)}</td>${days.map(d=>`<td><span class="hdot ${habitDone(x,d)?'on':''} ${d>today()?'fut':''}"></span></td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
+ <div class="card" style="margin-top:16px"><h3>Evening reviews</h3>${days.map(d=>{const m=(S.daily.muhasaba||{})[d];return m&&(m.shukr||m.improve)?`<div class="mrev"><b>${h(fdate(d))}</b> ${m.rate?['😞','😐','🙂','😊','🤲'][num(m.rate)-1]:''}${m.shukr?`<p><span class="tag t">Alhamdulillah</span> ${h(m.shukr)}</p>`:''}${m.improve?`<p><span class="tag a">Better</span> ${h(m.improve)}</p>`:''}${m.tomorrow?`<p class="mut small">Intention: ${h(m.tomorrow)}</p>`:''}</div>`:''}).join('')||'<p class="empty">No evening reviews this week. Write one on the Today page.</p>'}</div>
+ <div class="card gold" style="margin-top:16px"><h3>My reflection for this week</h3><form data-f="weekly" data-w="${ws}" class="f"><label class="w">What did I learn? What will I change next week?<textarea name="t" maxlength="4000">${h(wk)}</textarea></label><button class="btn">Save</button></form></div>`)};
+
+/* ---------- quick add ---------- */
+function openQuick(kind){closeSheet();const k=kind||ui.qk||'expense';ui.qk=k;const d=document.createElement('div');d.className='sheet';d.id='sheet';const w=S.work;
+ const forms={expense:`<form class="f" data-f="tx" data-close="1"><input type="hidden" name="type" value="expense"><input type="hidden" name="date" value="${today()}"><label>Amount<input name="amount" type="number" step="0.01" min="0" required inputmode="decimal" autofocus></label><label>Currency<select name="cur">${opt(CURS,st().base)}</select></label><label class="w">Category<select name="cat">${opt(cats())}</select></label><label class="w">Note<input name="note" maxlength="120"></label><button class="btn">Add expense</button></form>`,
+  income:`<form class="f" data-f="tx" data-close="1"><input type="hidden" name="type" value="income"><input type="hidden" name="date" value="${today()}"><label>Amount<input name="amount" type="number" step="0.01" min="0" required inputmode="decimal"></label><label>Currency<select name="cur">${opt(CURS,st().base)}</select></label><label class="w">Source<select name="cat">${opt(incNames())}</select></label><label class="w">Note<input name="note" maxlength="120"></label><button class="btn">Add income</button></form>`,
+  task:`<form class="f" data-f="task" data-close="1"><label class="w">Task<input name="title" required maxlength="160"></label><label>Part of day<select name="slot">${opt(['morning','afternoon','night'],hrSlot())}</select></label><label>Repeats<select name="repeat">${opt([['once','Just once'],['daily','Every day'],['weekdays','Weekdays'],['weekly','Every week']],'once')}</select></label><label>Date<input type="date" name="date" value="${today()}"></label><label>Remind at<input type="time" name="time"></label><button class="btn">Add task</button></form>`,
+  work:`<form class="f" data-f="wtask" data-close="1"><label class="w">Work task<input name="title" required maxlength="160"></label><label>Workspace<select name="space">${opt(w.spaces.map(s=>[s.id,s.name]))}</select></label><label>Priority<select name="prio">${opt([['normal','Normal'],['high','High'],['low','Low']],'normal')}</select></label><label>Due<input type="date" name="due" value="${today()}"></label><label>Remind at<input type="time" name="time"></label><button class="btn">Add work task</button></form>`,
+  note:`<form class="f" data-f="note" data-close="1"><label class="w">Title<input name="title" maxlength="140"></label><label class="w">Note<textarea name="body" required maxlength="20000"></textarea></label><label>Tags<input name="tags"></label><input type="hidden" name="kind" value="note"><button class="btn">Save note</button></form>`};
+ d.innerHTML=`<div class="in" role="dialog" aria-label="Quick add"><div class="row between"><h2>Quick add</h2><button class="x" data-a="sheetx" aria-label="Close">×</button></div>
+ <div class="chips" style="margin:10px 0 14px">${[['expense','Expense'],['income','Income'],['task','Task / reminder'],['work','Work task'],['note','Note']].map(([v,l])=>`<button class="chip ${k===v?'on':''}" data-a="quick" data-v="${v}">${l}</button>`).join('')}</div>${forms[k]}</div>`;
+ document.body.append(d);d.addEventListener('click',e=>{if(e.target===d)closeSheet()});setTimeout(()=>d.querySelector('input:not([type=hidden])')?.focus(),50)}
+
+/* ---------- first-run seeding of your plan (only once, only when safe) ---------- */
+function seedOnce(){const s=st();if(s.seeded)return;if(Sync.cfg&&Sync.cfg.refresh&&!Sync.last)return;
+ const gid=()=>uid();
+ if(!S.work.spaces.length){const a=gid(),b=gid();S.work.spaces=[{id:a,name:'Alichon Group',kind:'online',about:'Meta ads targeting · applying students to universities'},{id:b,name:'Dubai job',kind:'offline',about:'Research (USCIS, countries) and office work'}];
+  S.work.targets=[{id:gid(),space:a,name:'Meta ad campaigns launched',target:8,unit:'campaigns',log:{}},{id:gid(),space:a,name:'Leads from ads',target:100,unit:'leads',log:{}},{id:gid(),space:a,name:'Students applied to universities',target:10,unit:'students',log:{}},{id:gid(),space:b,name:'Research topics completed',target:4,unit:'topics',log:{}}];
+  S.work.tasks=[{id:gid(),space:a,title:'Plan this month’s Meta ad targeting',prio:'high',due:today(),time:'',status:'todo'},{id:gid(),space:a,title:'Follow up students’ university applications',prio:'normal',due:today(),time:'',status:'todo'},{id:gid(),space:b,title:'USCIS / country research',prio:'normal',due:today(),time:'',status:'todo'}];U.work=Date.now()}
+ if(!S.goals.items.some(g=>/100,?000/.test(g.title))){const G=(title,horizon,area,why,steps)=>({id:gid(),title,horizon,area,due:'',why,plan:'',steps:steps.map(t=>({id:gid(),t,done:false})),created:today()});
+  S.goals.items.unshift(G('Save 100,000 somoni for Tajikistan','life','Money','A secure base for my future in Tajikistan',['Save 10,000 somoni every month','Open a separate savings account','Review progress each month']),
+   G('Recite 5 pages of Quran daily','daily','Deen','Closeness to Allah',['Fix a time after Fajr','Track pages in Adhkar & Quran']),
+   G('Morning & evening adhkar every day','daily','Deen','Protection and remembrance',['Morning after Fajr','Evening after Asr']),
+   G('Start learning Arabic','yearly','Learning','To understand the Quran',['Choose a course or teacher','Learn the alphabet and reading','Study 15 minutes daily']),
+   G('Become fluent in Russian','yearly','Learning','Work and family',['Daily practice','Speak with a partner weekly']),
+   G('Strong English communication','yearly','Learning','Better work with clients',['Speaking practice 3× a week','Watch and repeat useful videos']));U.goals=Date.now()}
+ if(!S.money.savings.some(x=>x.name==='Tajikistan savings')){S.money.savings.unshift({id:gid(),name:'Tajikistan savings',target:100000,saved:0,monthly:10000,cur:'TJS'});U.money=Date.now()}
+ s.quranTarget=Math.max(5,num(s.quranTarget));s.base='AED';s.seeded=1;U.settings=Date.now();cache();clearTimeout(syncT);syncT=setTimeout(()=>Sync.run(),1500)}
+
 /* ---------------- look switch & menu ---------------- */
 const styleSwitch=()=>{const s=st();return`<b>Design</b><div class="seg" role="group" aria-label="Design"><button data-a="look" data-k="style" data-v="mushaf" class="${s.style!=='blue'?'on':''}">Mushaf</button><button data-a="look" data-k="style" data-v="blue" class="${s.style==='blue'?'on':''}">Blue</button></div><div class="seg" role="group" aria-label="Day or night"><button data-a="look" data-k="theme" data-v="auto" class="${(s.theme||'auto')==='auto'?'on':''}">Auto</button><button data-a="look" data-k="theme" data-v="light" class="${s.theme==='light'?'on':''}">Day</button><button data-a="look" data-k="theme" data-v="dark" class="${s.theme==='dark'?'on':''}">Night</button></div>`};
 function openSheet(){closeSheet();const d=document.createElement('div');d.className='sheet';d.id='sheet';const sc=Sync.cfg||{};
  d.innerHTML=`<div class="in" role="dialog" aria-label="All sections"><div class="row between"><h2>All sections</h2><button class="x" data-a="sheetx" aria-label="Close">×</button></div>
  <div class="tiles">${NAV.map(([k,l,ar])=>`<a href="#${k}" class="${k===ui.view?'on':''}"><span class="ar" lang="ar">${ar}</span><span>${l}</span></a>`).join('')}</div>
- <div style="display:grid;gap:8px">${styleSwitch()}</div>
  <div class="row between" style="margin-top:16px"><span class="small mut">${sc.refresh?'Signed in as <b>'+h(sc.email||'')+'</b>':'Not signed in to sync'}</span>${sc.refresh?'<button class="btn sm ghost" data-a="sbout">Sign out</button>':'<a class="btn sm" href="#setup">Sign in</a>'}</div></div>`;
  document.body.append(d);d.addEventListener('click',e=>{if(e.target===d||e.target.closest('.tiles a')||e.target.closest('a.btn'))closeSheet()})}
 function closeSheet(){$('#sheet')?.remove()}
@@ -525,16 +690,17 @@ function setNav(o){navOpen=o;try{localStorage.setItem('nur-nav',o?'1':'0')}catch
 let pendingRender=false;
 function typing(){const a=document.activeElement;return a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)&&$('#main').contains(a)&&a.type!=='file'}
 document.addEventListener('focusout',()=>setTimeout(()=>{if(pendingRender&&!typing()){pendingRender=false;render()}},50));
-function applyTheme(){const t=st().theme;document.documentElement.dataset.style=st().style==='blue'?'blue':'mushaf';if(t==='light'||t==='dark')document.documentElement.dataset.theme=t;else delete document.documentElement.dataset.theme;
- const m=document.querySelector('meta[name=theme-color]');if(m){const dk=t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches),bl=st().style==='blue';m.content=bl?(dk?'#070d18':'#0f2a5c'):(dk?'#08120e':'#0f4a37')}}
-function render(){const v=V[ui.view]?ui.view:'home';ui.view=v;applyTheme();
+function applyTheme(){if(st().style==='blue')st().style='serene';const sty=['serene','dawn','night'].includes(st().style)?st().style:'mushaf',de=document.documentElement;de.dataset.style=sty;de.dataset.look=sty==='mushaf'?'mushaf':'modern';const t=sty==='night'?'dark':st().theme;de.dataset.theme=t==='light'||t==='dark'?t:(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');
+ const m=document.querySelector('meta[name=theme-color]');if(m){const dk=de.dataset.theme==='dark';m.content=sty==='mushaf'?(dk?'#08120e':'#0f4a37'):getComputedStyle(de).getPropertyValue('--navbg').trim()||'#123a63'}}
+function render(){const v=V[ui.view]?ui.view:'home';ui.view=v;applyTheme();if(!$('.fab')){const fb=document.createElement('button');fb.className='fab';fb.dataset.a='quick';fb.setAttribute('aria-label','Quick add');fb.textContent='+';document.body.append(fb)}
  $('#navl').innerHTML=NAV.map(([k,l,ar])=>`<a href="#${k}" class="${k===v||(v==='names'&&k==='home')?'on':''} ${PIN.includes(k)?'pin':''}"><span>${l}</span><span class="ar" lang="ar">${ar}</span></a>`).join('')+`<a href="#more" class="more" data-a="menu"><span>More</span><span class="ar" lang="ar" aria-hidden="true">☰</span></a>`;
- const sb=$('#stylebox');if(sb)sb.innerHTML=styleSwitch();
- const y=scrollY;$('#main').innerHTML=V[v]();scrollTo(0,y);
+
+ const y=scrollY;$('#main').innerHTML=gateOn(v)?gateView(v):V[v]();scrollTo(0,y);
  const q=$('#q');if(q)q.addEventListener('input',()=>{ui.q=q.value;$('#nl').innerHTML=notesList()});
- if(v==='quran'){Q.tick();const sk=$('#qseek');sk&&sk.addEventListener('input',()=>{Q.audio.currentTime=+sk.value});const qq=$('#qq');qq&&qq.addEventListener('input',()=>{ui.qq=qq.value;const y=scrollY;const pos=qq.selectionStart;render();const n2=$('#qq');n2.focus();n2.setSelectionRange(pos,pos);scrollTo(0,y)})}
+ const mq=$('#mfq');if(mq)mq.addEventListener('input',()=>{ui.mf=Object.assign(ui.mf||{type:'all',cat:'',q:'',sort:'new'},{q:mq.value});const pos=mq.selectionStart;render();const n2=$('#mfq');if(n2){n2.focus();n2.setSelectionRange(pos,pos)}});
+ if(v==='quran'&&!gateOn(v)){Q.tick();const sk=$('#qseek');sk&&sk.addEventListener('input',()=>{Q.audio.currentTime=+sk.value});const qq=$('#qq');qq&&qq.addEventListener('input',()=>{ui.qq=qq.value;const y=scrollY;const pos=qq.selectionStart;render();const n2=$('#qq');n2.focus();n2.setSelectionRange(pos,pos);scrollTo(0,y)})}
  Q.mini()}
-function route(){const v=(location.hash||'#home').slice(1);ui.view=V[v]?v:'home';render();scrollTo(0,0);const a=document.querySelector('nav a.on');if(a&&a.scrollIntoView)a.scrollIntoView({inline:'center',block:'nearest'})}
+function route(){const v=(location.hash||'#home').slice(1);if(ui.view!==v)for(const k in gateSeen)if(k!==v)delete gateSeen[k];ui.view=V[v]?v:'home';render();scrollTo(0,0);const a=document.querySelector('nav a.on');if(a&&a.scrollIntoView)a.scrollIntoView({inline:'center',block:'nearest'})}
 addEventListener('hashchange',()=>{closeSheet();route()});
 
 let tT;function toast(msg,undo){const o=$('#ov');o.querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast';d.setAttribute('role','status');const s=document.createElement('span');s.textContent=msg;d.append(s);
@@ -547,6 +713,24 @@ const busy=async(btn,fn)=>{if(btn){btn.disabled=true}try{await fn()}catch(e){toa
 const A={
  go(d){location.hash='#'+d.v},
  menu(){openSheet()},
+ quick(d){openQuick(d.v)},gatego(d){gateSeen[d.v]=1;try{localStorage.setItem('nur-gate-'+d.v,today())}catch(e){}render();scrollTo(0,0)},
+ habit(d){const hb=S.daily.habits=S.daily.habits||{},x=hb[today()]=hb[today()]||{};x[d.id]=!x[d.id];save('daily')},
+ habitdel(d){st().habits=habits().filter(x=>x.id!==d.id);save('settings')},
+ ws(d){ui.ws=d.v;ui.wsadd=0;render()},wsadd(){ui.wsadd=1;render()},
+ wsdel(d){del('work',()=>{S.work.spaces=S.work.spaces.filter(x=>x.id!==d.id)},'Workspace');ui.ws='all'},
+ wdone(d){const t=S.work.tasks.find(x=>x.id===d.id);if(t){t.status=t.status==='done'?'todo':'done';t.doneAt=t.status==='done'?today():'';save('work')}},
+ wstat(d){const t=S.work.tasks.find(x=>x.id===d.id);if(t){t.status=d.v;save('work')}},
+ wdel(d){del('work',()=>S.work.tasks=S.work.tasks.filter(x=>x.id!==d.id),'Task')},
+ tgadd(d){const t=S.work.targets.find(x=>x.id===d.id);if(t){const mk=today().slice(0,7);t.log=t.log||{};t.log[mk]=Math.max(0,num(t.log[mk])+num(d.n));save('work');if(t.log[mk]===num(t.target)&&num(d.n)>0)toast('Target reached — alhamdulillah!')}},
+ tgdel(d){del('work',()=>S.work.targets=S.work.targets.filter(x=>x.id!==d.id),'Target')},
+ pdel(d){del('work',()=>S.work.pipe=S.work.pipe.filter(x=>x.id!==d.id),'Entry')},
+ hide(){HIDE=!HIDE;try{localStorage.setItem('nur-hide',HIDE?'1':'0')}catch(e){}render()},
+ qatype(d){ui.qa=Object.assign(ui.qa||{},{type:d.v});render()},
+ mf(d){ui.mf=Object.assign(ui.mf||{type:'all',cat:'',q:'',sort:'new'},{[d.k]:d.v});render()},
+ planedit(){ui.planEdit=!ui.planEdit;render()},
+ planadd(d){const p=st().plan=st().plan||{inc:[],exp:[]};if(d.k==='inc')p.inc.push({name:'New income',amt:0,cur:st().base});else p.exp.push({cat:cats()[0],amt:0,cur:st().base});save('settings')},
+ plandel(d){const p=st().plan;p[d.k].splice(+d.i,1);save('settings')},
+ wkp(){ui.wk=addDays(ui.wk||weekStart(today()),-7);render()},wkn(){ui.wk=addDays(ui.wk||weekStart(today()),7);render()},wkt(){ui.wk=weekStart(today());render()},
  qplay(d){const n=+d.n;if(n===Q.cur&&Q.audio.src){Q.toggle()}else Q.play(n)},qtoggle(){Q.toggle()},qstop(){Q.audio.pause();Q.audio.removeAttribute('src');Q.audio.load();Q.mini()},
  qprev(){if(Q.cur>1)Q.play(Q.cur-1)},qnext(){if(Q.cur<114)Q.play((Q.cur||0)+1)},qback(){Q.audio.currentTime=Math.max(0,Q.audio.currentTime-10)},qfwd(){Q.audio.currentTime=Math.min(Q.audio.duration||0,Q.audio.currentTime+10)},
  qrep(d){Q.rep=d.v;idb.set('quranRep',d.v);render()},qdl(d){Q.download(+d.n)},qrm(d){Q.remove(+d.n)},qrmall(){Q.removeAll()},qonly(d){ui.qonly=d.v;render()},
@@ -601,12 +785,20 @@ const A={
  async copysql(){try{await navigator.clipboard.writeText(SQL);toast('SQL copied')}catch(e){toast('Select the text and copy it')}}
 };
 const F={
+ wtask(v){S.work.tasks.push({id:uid(),space:v.space,title:v.title.trim(),prio:v.prio,due:v.due||'',time:v.time||'',status:'todo'});save('work');toast('Work task added'+(v.time?' — reminder at '+v.time:''))},
+ target(v){S.work.targets.push({id:uid(),space:v.space,name:v.name.trim(),target:num(v.target),unit:(v.unit||'').trim(),log:{}});save('work')},
+ pipe(v){S.work.pipe.push({id:uid(),space:v.space,name:v.name.trim(),stage:v.stage,note:(v.note||'').trim(),upd:today()});save('work')},
+ space(v){const id=uid();S.work.spaces.push({id,name:v.name.trim(),kind:v.kind,about:(v.about||'').trim()});ui.ws=id;ui.wsadd=0;save('work')},
+ habit(v){const L=habits().slice();L.push({id:uid(),name:v.name.trim()});st().habits=L;save('settings')},
+ muhasaba(v,f){const m=S.daily.muhasaba=S.daily.muhasaba||{};m[f.dataset.d]={shukr:v.shukr||'',improve:v.improve||'',ist:v.ist||'',tomorrow:v.tomorrow||'',rate:num(v.rate),saved:1};save('daily');toast('Review saved — may Allah accept')},
+ weekly(v,f){const w=S.daily.weekly=S.daily.weekly||{};w[f.dataset.w]=v.t;save('daily');toast('Reflection saved')},
+ plan(v){const p=st().plan;p.inc=p.inc.map((x,i)=>({name:(v['in_'+i]||'').trim()||x.name,amt:num(v['ia_'+i]),cur:v['ic_'+i]||x.cur}));p.exp=p.exp.map((x,i)=>({cat:v['ec_'+i]||x.cat,amt:num(v['ea_'+i]),cur:v['ecur_'+i]||x.cur}));p.save={amt:num(v.sa),cur:v.sc};const cs=(v.cats||'').split(',').map(x=>x.trim()).filter(Boolean);if(cs.length)st().cats=cs;ui.planEdit=0;save('settings');toast('Plan saved')},
  intent(v){S.daily.intention[today()]=v.v.trim();save('daily');toast('Intention saved')},
  task(v){S.tasks.items.push({id:uid(),title:v.title.trim(),slot:v.slot,repeat:v.repeat,date:v.date||today(),time:v.time||'',done:{}});save('tasks');toast('Task added')},
  dhikr(v){const id=uid();S.daily.dhikr.items.push({id,name:v.name.trim(),ar:(v.ar||'').trim(),target:Math.max(1,num(v.target))});ui.dk=id;save('daily')},
- tx(v){S.money.tx.push({id:uid(),type:v.type,amount:num(v.amount),cur:v.cur,cat:v.cat,date:v.date||today(),note:v.note.trim()});ui.month=(v.date||today()).slice(0,7);save('money');toast((v.type==='income'?'Income':'Expense')+' added'+(v.cat==='Sadaqah & charity'?' — may Allah accept it':''))},
+ tx(v){if(!v.cat)return toast('Choose a category');ui.qa=Object.assign(ui.qa||{type:v.type},{cur:v.cur});S.money.tx.push({id:uid(),type:v.type,amount:num(v.amount),cur:v.cur,cat:v.cat,date:v.date||today(),note:v.note.trim()});ui.month=(v.date||today()).slice(0,7);save('money');toast((v.type==='income'?'Income':'Expense')+' added'+(v.cat==='Sadaqah & charity'?' — may Allah accept it':''))},
  debt(v){S.money.debts.push({id:uid(),person:v.person.trim(),dir:v.dir,amount:num(v.amount),cur:v.cur,due:v.due||''});save('money')},
- saving(v){S.money.savings.push({id:uid(),name:v.name.trim(),target:num(v.target),saved:0,cur:v.cur});save('money')},
+ saving(v){S.money.savings.push({id:uid(),name:v.name.trim(),target:num(v.target),saved:0,monthly:num(v.monthly),cur:v.cur});save('money')},
  dep(v,f){const s=S.money.savings.find(s=>s.id===f.dataset.id);if(s){s.saved=num(s.saved)+num(v.v);save('money')}},
  goal(v){S.goals.items.unshift({id:uid(),title:v.title.trim(),horizon:v.horizon,area:v.area,due:v.due||'',why:v.why.trim(),plan:v.plan.trim(),steps:[],created:today()});save('goals');toast('Goal added')},
  step(v,f){const g=S.goals.items.find(g=>g.id===f.dataset.g);if(g){g.steps=g.steps||[];g.steps.push({id:uid(),t:v.t.trim(),done:false});g.done=false;save('goals')}},
@@ -615,7 +807,7 @@ const F={
  bnote(v,f){const b=S.books.items.find(b=>b.id===f.dataset.id);if(b){b.notes=b.notes||[];b.notes.push({id:uid(),text:v.text.trim(),page:v.page,date:today()});save('books')}},
  video(v){S.videos.items.push({id:uid(),title:v.title.trim(),url:v.url.trim(),note:v.note.trim(),level:0,reviews:0,next:today(),added:today()});save('videos');toast('Added — due today')},
  note(v){S.notes.items.push({id:uid(),title:v.title.trim(),body:v.body,tags:v.tags.split(',').map(t=>t.trim().toLowerCase()).filter(Boolean),kind:v.kind,date:today(),pin:false});save('notes');toast('Saved')},
- prof(v){const s=st();s.name=v.name.trim();s.theme=v.theme;s.style=v.style;for(const k of['incomeTarget','budget','sadaqahPct','readTarget','quranTarget'])s[k]=num(v[k]);s.sources=v.sources.split(',').map(x=>x.trim()).filter(Boolean);save('settings');toast('Saved')},
+ prof(v){const s=st();s.name=v.name.trim();s.gate=v.gate;for(const k of['sadaqahPct','readTarget','quranTarget'])s[k]=num(v[k]);save('settings');toast('Saved')},
  async pin(v){if(v.p1!==v.p2)return toast('The two PINs don’t match');st().pin=await hash(v.p1);unlocked(true);save('settings');toast('PIN set')},
  city(v){Object.assign(st().city,{name:v.name.trim()||'Dubai',lat:num(v.lat),lng:num(v.lng),tz:num(v.tz),fajr:num(v.fajr),isha:num(v.isha)});save('settings');toast('Location saved')},
  cur(v){const s=st();s.base=v.base;for(const k of CURS)s.rates[k]=k==='USD'?1:(num(v['r_'+k])||s.rates[k]);save('settings');toast('Currencies saved')},
@@ -624,12 +816,17 @@ const F={
  async sbpass(v,f){await busy(f.querySelector('button'),async()=>{toast('Unlocking…');await Sync.setPass(v.p);toast('Sync is on');render()})}
 };
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const f=A[b.dataset.a];if(f){e.preventDefault();f(b.dataset,b)}});
-document.addEventListener('submit',e=>{const f=e.target.closest('form[data-f]');if(!f)return;e.preventDefault();const fn=F[f.dataset.f];if(fn)fn(Object.fromEntries(new FormData(f)),f)});
+document.addEventListener('submit',e=>{const f=e.target.closest('form[data-f]');if(!f)return;e.preventDefault();const fn=F[f.dataset.f];if(fn){fn(Object.fromEntries(new FormData(f)),f);if(f.dataset.close)closeSheet()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset.c==='bstatus'){const b=S.books.items.find(b=>b.id===el.dataset.id);if(b){b.status=el.value;if(el.value==='done'&&!b.finished)b.finished=today();save('books')}}
  if(el.dataset.c==='reciter'){st().reciter=el.value;save('settings')}
  if(el.dataset.c==='bknew'&&el.files[0]){Reader.addFromFile(el.files[0]).catch(e=>toast(e.message))}
  if(el.dataset.c==='bkfile'&&el.files[0]){Reader.attach(el.dataset.id,el.files[0]).then(k=>{if(k){render();Reader.open(el.dataset.id)}}).catch(e=>toast(e.message))}
- if(el.dataset.c==='txtype'){const c=$('#txcat');if(c)c.innerHTML=el.value==='income'?opt(st().sources.concat(['Bonus','Gift','Other income'])):opt(CATS,'Food')}});
+ if(el.dataset.c==='txtype'){const c=$('#txcat');if(c)c.innerHTML=el.value==='income'?opt(incNames()):opt(cats())}
+ if(el.dataset.c==='mfcat'||el.dataset.c==='mfsort'){ui.mf=Object.assign(ui.mf||{type:'all',cat:'',q:'',sort:'new'},{[el.dataset.c==='mfcat'?'cat':'sort']:el.value});render()}
+ if(el.dataset.c==='base'){st().base=el.value;save('settings')}
+ if(el.dataset.c==='pstage'){const p=S.work.pipe.find(x=>x.id===el.dataset.id);if(p){p.stage=el.value;p.upd=today();save('work')}}
+ if(el.name==='cat'&&el.type==='radio'&&el.closest('.qform')){ui.qa=Object.assign(ui.qa||{type:'expense'},ui.qa&&ui.qa.type==='income'?{icat:el.value}:{cat:el.value});el.closest('.chips').querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.contains(el)))}
+ if(el.name==='rate'&&el.type==='radio'){el.closest('.chips').querySelectorAll('.chip').forEach(c=>c.classList.toggle('on',c.contains(el)))}});
 
 /* ---------------- PIN lock ---------------- */
 async function hash(p){const b=await crypto.subtle.digest('SHA-256',enc.encode('nur:'+p));return toB64(b)}
@@ -643,7 +840,8 @@ function checkLock(){if(!st().pin||unlocked()||$('.lock'))return;const o=documen
 (async()=>{
  applyLoaded(await idb.get('state'));
  await Promise.all([Sync.load(),Backup.load(),Notify.load(),Reader.load(),Q.load()]);
- setNav(navOpen);route();checkLock();Notify.plan();Sync.run();
+ setNav(navOpen);route();checkLock();Notify.plan();await Sync.run();seedOnce();render();
+ try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>render())}catch(e){}
  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
  setInterval(()=>{if(!typing()&&(ui.view==='home'||ui.view==='prayer'))render()},60000);
 })();
