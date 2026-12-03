@@ -444,7 +444,7 @@ addEventListener('resize',()=>{if(Reader.el&&Reader.kind==='pdf'){clearTimeout(R
 
 
 /* ---------------- Quran audio (stream online, download for offline) ---------------- */
-const RECITERS=[['afs','Mishary Alafasy','https://server8.mp3quran.net/afs/'],['basit','Abdul Basit (Murattal)','https://server7.mp3quran.net/basit/'],['husr','Mahmoud Al-Husary','https://server13.mp3quran.net/husr/'],['sds','Abdur-Rahman As-Sudais','https://server11.mp3quran.net/sds/'],['minsh','Muhammad Al-Minshawi','https://server10.mp3quran.net/minsh/'],['maher','Maher Al-Muaiqly','https://server12.mp3quran.net/maher/'],['gmd','Saad Al-Ghamdi','https://server7.mp3quran.net/s_gmd/'],['shur','Saud Ash-Shuraim','https://server7.mp3quran.net/shur/']];
+const RECITERS=[['afs','Mishary Alafasy','https://server8.mp3quran.net/afs/'],['basit','Abdul Basit (Murattal)','https://server7.mp3quran.net/basit/'],['husr','Mahmoud Al-Husary','https://server13.mp3quran.net/husr/'],['sds','Abdur-Rahman As-Sudais','https://server11.mp3quran.net/sds/'],['minsh','Muhammad Al-Minshawi','https://server10.mp3quran.net/minsh/'],['maher','Maher Al-Muaiqly','https://server12.mp3quran.net/maher/'],['gmd','Saad Al-Ghamdi','https://server7.mp3quran.net/s_gmd/'],['shur','Saud Ash-Shuraim','https://server7.mp3quran.net/shur/'],['kurdi','Raad Al-Kurdi','https://cdn.mp3quran.net/audio/raad-kurdi/r1/'],['yasser','Yasser Al-Dossari','https://cdn.mp3quran.net/audio/yasser-dosari/r1/']];
 const SUR=C.surahs||[];
 const Q={audio:new Audio(),cur:0,rec:'',saved:new Set(),dling:{},rep:'off',url:null,used:0,
  recUrl(r,n){const R=RECITERS.find(x=>x[0]===r)||RECITERS[0];return R[2]+String(n).padStart(3,'0')+'.mp3'},
@@ -480,11 +480,57 @@ const Q={audio:new Audio(),cur:0,rec:'',saved:new Set(),dling:{},rep:'off',url:n
   if(!show){m&&m.remove();return}if(!m){m=document.createElement('div');m.id='mini';m.className='mini';document.body.append(m)}
   const S_=SUR[this.cur-1]||['','',''];m.innerHTML=`<button data-a="qtoggle" aria-label="${a.paused?'Play':'Pause'}">${a.paused?'▶':'❚❚'}</button><b></b><button data-a="go" data-v="quran" aria-label="Open Quran">↗</button><button data-a="qstop" aria-label="Stop">×</button>`;m.querySelector('b').textContent=this.cur+'. '+S_[1]}
 };
+
+/* ---------------- Quran reader (text from Quran.com API, saved for offline) ---------------- */
+const QAPI='https://api.quran.com/api/v4/';
+const TRS=[['en','20','English · Saheeh International'],['ru','45','Русский · Кулиев'],['tg','139','Тоҷикӣ · Khawaja Mirof']];
+const QT={size:100,dl:null,all:false,cache:{},
+ async load(){this.size=num(await idb.get('qsize'))||100;this.all=!!(await idb.get('qtAll'))},
+ conv(v){const tr={};for(const t of v.translations||[])tr[t.resource_id]=String(t.text||'').replace(/<sup[^>]*>.*?<\/sup>/g,'').replace(/<[^>]*>/g,'').trim();return{k:v.verse_key,p:v.page_number,j:v.juz_number,t:v.text_uthmani_tajweed||'',tr}},
+ async page(p){if(this.cache[p])return this.cache[p];let d=await idb.get('qp:'+p);
+  if(!d){if(!navigator.onLine)throw new Error('This page is not downloaded yet. Connect to the internet once, or use "Download the whole Quran".');
+   const r=await fetch(QAPI+'verses/by_page/'+p+'?fields=text_uthmani_tajweed,page_number,juz_number&translations=20,45,139&per_page=60');if(!r.ok)throw new Error('Could not load page '+p);
+   d=(await r.json()).verses.map(v=>this.conv(v));await idb.set('qp:'+p,d)}
+  this.cache[p]=d;return d},
+ async downloadAll(){if(this.dl!=null)return;if(!navigator.onLine)return toast('Connect to the internet to download');this.dl=0;render();
+  try{const pages={};for(let c=1;c<=114;c++){const r=await fetch(QAPI+'verses/by_chapter/'+c+'?fields=text_uthmani_tajweed,page_number,juz_number&translations=20,45,139&per_page=300');if(!r.ok)throw new Error('Download stopped at surah '+c);
+    for(const v of (await r.json()).verses){const x=this.conv(v);(pages[x.p]=pages[x.p]||[]).push(x)}this.dl=Math.round(c/114*100);const b=$('#qdlp');if(b)b.textContent=this.dl+'%'}
+   for(const p in pages)await idb.set('qp:'+p,pages[p]);await idb.set('qtAll',1);this.all=true;toast('The whole Quran is saved for offline reading')}catch(e){toast(e.message||'Download failed')}finally{this.dl=null;Q.estimate().then(()=>render())}},
+ tj(html){return h(String(html).replace(/<tajweed class=([a-z_]+)>/g,'\u0001$1\u0002').replace(/<\/tajweed>/g,'\u0003').replace(/<span class=end>([^<]*)<\/span>/g,'\u0004$1\u0005').replace(/<[^>]*>/g,''))
+  .replace(/\u0001([a-z_]+)\u0002/g,'<span class="t-$1">').replace(/\u0003/g,'</span>').replace(/\u0004([^\u0005]*)\u0005/g,'<span class="aend">$1</span>')}
+};
+const qpage=()=>Math.min(604,Math.max(1,num(st().qpage)||1));
+const surahOfPage=p=>{const sp=C.surahPages||[];let s=1;for(let i=0;i<sp.length;i++)if(sp[i]<=p)s=i+1;return s};
+function mushafView(){const p=qpage(),s=st(),langs=s.qtr||['en'],tjOn=s.qtj!==false,bm=(s.qbm||[]),isBm=bm.some(b=>b.p===p),readToday=((S.daily.qread||{})[today()]||[]).includes(p);
+ const sn=SUR[surahOfPage(p)-1]||['','',''],jz=(C.juzPages||[]).filter(x=>x<=p).length;
+ return`<div class="card gold mushafbar"><div class="row between"><div><b>${h(sn[1])}</b> <span class="ar" lang="ar" style="color:var(--gold)">${h(sn[0])}</span><div class="mut small">Juz ${jz} · Page ${p} of 604</div></div>
+ <div class="row"><button class="btn sm ${isBm?'gold':'ghost'}" data-a="qbm" aria-pressed="${isBm}">${isBm?'★ Bookmarked':'☆ Bookmark'}</button><button class="btn sm ${readToday?'gold':''}" data-a="qread" ${readToday?'disabled':''}>${readToday?'✓ Counted today':'✓ I read this page'}</button></div></div>
+ <div class="row" style="margin-top:10px;gap:8px"><select data-c="qsur" aria-label="Go to surah" style="width:auto;flex:1;min-width:150px">${SUR.map((x,i)=>`<option value="${i+1}" ${i+1===surahOfPage(p)?'selected':''}>${i+1}. ${h(x[1])}</option>`).join('')}</select>
+ <select data-c="qjuz" aria-label="Go to juz" style="width:auto">${[...Array(30)].map((_,i)=>`<option value="${i+1}" ${i+1===jz?'selected':''}>Juz ${i+1}</option>`).join('')}</select>
+ <form data-f="qgo" class="row" style="gap:6px"><input name="p" type="number" min="1" max="604" value="${p}" style="width:90px" aria-label="Page number"><button class="btn sm ghost">Go</button></form></div>
+ <div class="row" style="margin-top:10px;gap:6px"><button class="chip ${tjOn?'on':''}" data-a="qtj">Tajweed colours</button>${TRS.map(([k,,l])=>`<button class="chip ${langs.includes(k)?'on':''}" data-a="qlang" data-v="${k}" title="${h(l)}">${k.toUpperCase()}</button>`).join('')}<span class="grow"></span><button class="btn sm ghost" data-a="qfs" data-n="-10" aria-label="Smaller">A−</button><button class="btn sm ghost" data-a="qfs" data-n="10" aria-label="Larger">A+</button></div></div>
+ <div class="mushafnav"><button class="btn ghost" data-a="qpg" data-n="1" aria-label="Next page" ${p>=604?'disabled':''}>‹ Next</button><span class="mut small">Page ${p}</span><button class="btn ghost" data-a="qpg" data-n="-1" aria-label="Previous page" ${p<=1?'disabled':''}>Previous ›</button></div>
+ <div class="mushaf ${tjOn?'':'notj'}" id="mushaf" style="--qs:${QT.size/100}"><p class="mut" style="text-align:center">Loading page ${p}…</p></div>
+ ${tjOn?`<details class="small" style="margin:6px 0 14px"><summary>Tajweed colour guide</summary><div class="tjlegend">${[['ghunnah','Ghunnah'],['ikhafa','Ikhfa'],['ikhafa_shafawi','Ikhfa shafawi'],['iqlab','Iqlab'],['idgham_ghunnah','Idgham with ghunnah'],['idgham_wo_ghunnah','Idgham without ghunnah'],['idgham_shafawi','Idgham shafawi'],['qalaqah','Qalqalah'],['madda_normal','Madd 2'],['madda_permissible','Madd 2/4/6'],['madda_obligatory','Madd 4/5'],['madda_necessary','Madd 6'],['ham_wasl','Hamzat wasl / silent']].map(([c,l])=>`<span><i class="t-${c}">ب</i> ${l}</span>`).join('')}</div></details>`:''}
+ <div id="qtrans"></div>
+ <div class="mushafnav"><button class="btn ghost" data-a="qpg" data-n="1" ${p>=604?'disabled':''}>‹ Next</button><span class="mut small">Swipe or use ← → keys</span><button class="btn ghost" data-a="qpg" data-n="-1" ${p<=1?'disabled':''}>Previous ›</button></div>
+ <div class="g2" style="margin-top:16px"><div class="card"><h3>Bookmarks</h3><ul class="list">${bm.slice().reverse().map(b=>`<li><button class="btn sm ghost" data-a="qgo" data-v="${b.p}">Page ${b.p}</button><span class="grow">${h((SUR[surahOfPage(b.p)-1]||[])[1]||'')}${b.k?' · '+h(b.k):''}</span><span class="mut small">${h(fdate(b.date))}</span><button class="x" data-a="qbmdel" data-v="${b.p}|${h(b.k||'')}" aria-label="Remove">×</button></li>`).join('')||'<li class="empty">Tap ☆ Bookmark, or tap an ayah to bookmark it.</li>'}</ul></div>
+ <div class="card"><h3>Offline</h3><p class="small">${QT.all?'✓ The whole Quran text and translations are saved on this device.':'Pages you open are saved automatically. Download everything once to read anywhere without internet (about 10 MB).'}</p>${QT.all?'':`<button class="btn" data-a="qdlall">${QT.dl!=null?'Downloading… <span id="qdlp">'+QT.dl+'%</span>':'Download the whole Quran'}</button>`}<p class="mut small" style="margin-bottom:0">Text: Quran.com (Uthmani, tajweed). Translations: Saheeh International, Elmir Kuliev, Khawaja Mirof.</p></div></div>`}
+async function fillMushaf(){const el=$('#mushaf');if(!el)return;const p=qpage();let vs;try{vs=await QT.page(p)}catch(e){el.innerHTML=`<p class="empty" style="text-align:center">${h(e.message)}</p>`;return}
+ if(qpage()!==p||!$('#mushaf'))return;let html='';
+ for(const v of vs){const[c,n]=v.k.split(':').map(Number);if(n===1){const S_=SUR[c-1]||['','',''];html+=`<div class="shead"><span class="ar" lang="ar">سُورَةُ ${h(S_[0])}</span><span class="small">${c}. ${h(S_[1])} · ${S_[3]} ayat</span></div>`;if(c!==1&&c!==9)html+=`<div class="bsm" lang="ar">بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ</div>`}
+  html+=`<span class="ay ${ui.qsel===v.k?'sel':''}" data-a="qay" data-k="${h(v.k)}">${QT.tj(v.t)}</span> `}
+ el.innerHTML=`<div class="mtext" lang="ar" dir="rtl">${html}</div>`;
+ const langs=st().qtr||['en'],tr=$('#qtrans');if(tr){const L=TRS.filter(t=>langs.includes(t[0]));tr.innerHTML=L.length?`<div class="card"><h3>Translation · page ${p}</h3>${vs.map(v=>`<div class="trv ${ui.qsel===v.k?'sel':''}"><b class="tag a">${h(v.k)}</b>${L.map(([k,id])=>v.tr[id]?`<p lang="${k}">${h(v.tr[id])}</p>`:'').join('')}</div>`).join('')}</div>`:''}
+ const ay=ui.qsel&&el.querySelector('.ay.sel');if(ay)ay.scrollIntoView({block:'center'})}
+function quranSwipe(){const el=$('#mushaf');if(!el||el.dataset.sw)return;el.dataset.sw=1;let x0=null;el.addEventListener('touchstart',e=>{x0=e.changedTouches[0].clientX},{passive:true});el.addEventListener('touchend',e=>{if(x0==null)return;const dx=e.changedTouches[0].clientX-x0;x0=null;if(Math.abs(dx)>70)A.qpg({n:dx>0?1:-1})},{passive:true})}
+document.addEventListener('keydown',e=>{if(ui.view!=='quran'||(ui.qtab||'read')!=='read'||Reader.el||/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName))return;if(e.key==='ArrowLeft')A.qpg({n:1});if(e.key==='ArrowRight')A.qpg({n:-1})});
+
 const mb=b=>b>1e9?(b/1e9).toFixed(2)+' GB':Math.round(b/1e6)+' MB';
-V.quran=()=>{const r=st().reciter||'afs',a=Q.audio,n=Q.cur||1,S_=SUR[n-1]||['','','',0],q=(ui.qq||'').toLowerCase().trim(),only=ui.qonly;
+const quranListen=()=>{const r=st().reciter||'afs',a=Q.audio,n=Q.cur||1,S_=SUR[n-1]||['','','',0],q=(ui.qq||'').toLowerCase().trim(),only=ui.qonly;
  const list=SUR.map((x,i)=>[i+1,...x]).filter(([i,ar,tr,en])=>(!q||(i+' '+tr+' '+en+' '+ar).toLowerCase().includes(q))&&(!only||Q.saved.has(Q.key(r,i))));
  const savedN=[...Q.saved].filter(k=>k.startsWith(r+':')).length;
- return frame(band('القُرْآن الكَرِيم','Quran recitation','Listen online, or download surahs to listen without internet')+
+ return (
  `<div class="card gold player" style="margin-bottom:16px"><div class="now"><span class="ar" lang="ar">${h(S_[0])}</span><div class="grow"><b>${n}. ${h(S_[1])}</b><div class="mut small">${h(S_[2])} · ${S_[3]} ayat · ${h((RECITERS.find(x=>x[0]===r)||[])[1])}</div></div></div>
  <input type="range" class="seek" id="qseek" min="0" step="1" value="0" aria-label="Position"><div class="times"><span id="qtime">0:00 / 0:00</span><span>${Q.saved.has(Q.key(r,n))?'Saved offline ✓':navigator.onLine?'Streaming':'Offline'}</span></div>
  <div class="ctrls"><button class="btn ghost" data-a="qprev" aria-label="Previous surah">⏮</button><button class="btn ghost" data-a="qback" aria-label="Back 10 seconds">−10s</button><button class="btn play" data-a="qtoggle" aria-label="${a.paused?'Play':'Pause'}">${a.paused?'▶':'❚❚'}</button><button class="btn ghost" data-a="qfwd" aria-label="Forward 10 seconds">+10s</button><button class="btn ghost" data-a="qnext" aria-label="Next surah">⏭</button></div>
@@ -495,6 +541,7 @@ V.quran=()=>{const r=st().reciter||'afs',a=Q.audio,n=Q.cur||1,S_=SUR[n-1]||['','
  <div class="card"><ul class="list slist" id="qlist">${list.map(([i,ar,tr,en,v])=>{const k=Q.key(r,i),d=Q.dling[k];return`<li class="${i===n&&a.src?'cur':''}">${marker(i)}<span class="nm"><b>${h(tr)}</b><span class="mut small">${h(en)} · ${v} ayat</span></span><span class="ar" lang="ar">${h(ar)}</span>
  <button class="btn sm ${i===n&&!a.paused?'gold':''}" data-a="qplay" data-n="${i}" aria-label="Play ${h(tr)}">${i===n&&!a.paused?'❚❚':'▶'}</button>
  ${Q.saved.has(k)?`<button class="btn sm ghost dl" data-a="qrm" data-n="${i}" title="Saved offline — tap to remove" aria-label="Remove download of ${h(tr)}">✓</button>`:`<button class="btn sm ghost dl" data-a="qdl" data-n="${i}" data-dlrow="${i}" aria-label="Download ${h(tr)}">${d!=null?d+'%':'↓'}</button>`}</li>`}).join('')||'<li class="empty">Nothing here yet.</li>'}</ul></div>`)};
+V.quran=()=>{const t=ui.qtab||'read';return frame(band('القُرْآن الكَرِيم','Quran','Read the mushaf with tajweed colours, or listen to your favourite reciter')+`<div class="seg qtabs" role="tablist"><button role="tab" class="${t==='read'?'on':''}" data-a="qtab" data-v="read" aria-selected="${t==='read'}">📖 Read</button><button role="tab" class="${t==='listen'?'on':''}" data-a="qtab" data-v="listen" aria-selected="${t==='listen'}">🎧 Listen</button></div>`+(t==='read'?mushafView():quranListen()))};
 
 
 /* =========================================================
@@ -510,10 +557,11 @@ const gateFrame=(key,inner)=>inner;
 /* ---------- intro reminders (gates) ---------- */
 const GATED=['dhikr','work','money','quran','prayer','goals'];
 const gateSeen={};
-function gateOn(v){const m=st().gate||'always';if(m==='off'||!GATED.includes(v)||!(C.gates||{})[v])return false;if(gateSeen[v])return false;
+let homeGateDone=false;
+function gateOn(v){const m=st().gate||'always';if(m==='off'||v==='setup'||v==='names')return false;if(v==='home'&&homeGateDone)return false;if(gateSeen[v])return false;if(!(C.gates||{})[v]&&!(C.pool||[]).length)return false;
  if(m==='daily'){try{if(localStorage.getItem('nur-gate-'+v)===today())return false}catch(e){}}return true}
-function gateView(v){const g=C.gates[v],nm=(NAV.find(n=>n[0]===v)||[])[1]||'';
- return frame(`<div class="gate"><p class="kind">Before you begin · ${h(nm)}</p><h1>${h(g.title)}</h1>
+function gateView(v){const pool=C.pool||[],idx=NAV.findIndex(n=>n[0]===v),g=(C.gates||{})[v]||pool[(dayNo()+Math.max(0,idx)*3)%pool.length],nm=v==='home'?'Nur':(NAV.find(n=>n[0]===v)||[])[1]||'';
+ return frame(`<div class="gate"><p class="kind">Before you begin · ${h(nm)}${g.cat?' · '+h(g.cat):''}</p><h1>${h(g.title)}</h1>
  <div class="card gold verse" style="margin:18px 0"><span class="kind">Quran</span><p class="ar" lang="ar">${h(g.ar)}</p><p class="en">${h(g.en)}</p><div class="ref">${h(g.ref)}</div></div>
  <ul class="gpoints">${g.points.map(p=>`<li>${h(p)}</li>`).join('')}</ul>
  ${g.h?`<div class="card verse" style="margin:16px 0"><span class="kind">Hadith</span><p class="ar" lang="ar" style="font-size:24px">${h(g.h.ar)}</p><p class="en">${h(g.h.en)}</p><div class="ref">${h(g.h.ref)}</div></div>`:''}
@@ -675,6 +723,7 @@ function seedOnce(){const s=st();if(s.seeded)return;if(Sync.cfg&&Sync.cfg.refres
  if(!S.money.savings.some(x=>x.name==='Tajikistan savings')){S.money.savings.unshift({id:gid(),name:'Tajikistan savings',target:100000,saved:0,monthly:10000,cur:'TJS'});U.money=Date.now()}
  s.quranTarget=Math.max(5,num(s.quranTarget));s.base='AED';s.seeded=1;U.settings=Date.now();cache();clearTimeout(syncT);syncT=setTimeout(()=>Sync.run(),1500)}
 
+function showAyBar(k){$('#aybar')?.remove();const b=document.createElement('div');b.id='aybar';b.className='aybar';b.innerHTML=`<b>${h(k)}</b><button class="btn sm" data-a="qaybm" data-k="${h(k)}">☆ Bookmark</button><button class="btn sm ghost" data-a="qaycopy" data-k="${h(k)}">Copy</button><button class="btn sm ghost" data-a="qayplay" data-k="${h(k)}">▶ Listen to surah</button><button class="x" data-a="qay" data-k="${h(k)}" aria-label="Close">×</button>`;document.body.append(b)}
 /* ---------------- look switch & menu ---------------- */
 const styleSwitch=()=>{const s=st();return`<b>Design</b><div class="seg" role="group" aria-label="Design"><button data-a="look" data-k="style" data-v="mushaf" class="${s.style!=='blue'?'on':''}">Mushaf</button><button data-a="look" data-k="style" data-v="blue" class="${s.style==='blue'?'on':''}">Blue</button></div><div class="seg" role="group" aria-label="Day or night"><button data-a="look" data-k="theme" data-v="auto" class="${(s.theme||'auto')==='auto'?'on':''}">Auto</button><button data-a="look" data-k="theme" data-v="light" class="${s.theme==='light'?'on':''}">Day</button><button data-a="look" data-k="theme" data-v="dark" class="${s.theme==='dark'?'on':''}">Night</button></div>`};
 function openSheet(){closeSheet();const d=document.createElement('div');d.className='sheet';d.id='sheet';const sc=Sync.cfg||{};
@@ -698,6 +747,7 @@ function render(){const v=V[ui.view]?ui.view:'home';ui.view=v;applyTheme();if(!$
  const y=scrollY;$('#main').innerHTML=gateOn(v)?gateView(v):V[v]();scrollTo(0,y);
  const q=$('#q');if(q)q.addEventListener('input',()=>{ui.q=q.value;$('#nl').innerHTML=notesList()});
  const mq=$('#mfq');if(mq)mq.addEventListener('input',()=>{ui.mf=Object.assign(ui.mf||{type:'all',cat:'',q:'',sort:'new'},{q:mq.value});const pos=mq.selectionStart;render();const n2=$('#mfq');if(n2){n2.focus();n2.setSelectionRange(pos,pos)}});
+ if(v==='quran'&&!gateOn(v)&&(ui.qtab||'read')==='read'){fillMushaf();quranSwipe()}
  if(v==='quran'&&!gateOn(v)){Q.tick();const sk=$('#qseek');sk&&sk.addEventListener('input',()=>{Q.audio.currentTime=+sk.value});const qq=$('#qq');qq&&qq.addEventListener('input',()=>{ui.qq=qq.value;const y=scrollY;const pos=qq.selectionStart;render();const n2=$('#qq');n2.focus();n2.setSelectionRange(pos,pos);scrollTo(0,y)})}
  Q.mini()}
 function route(){const v=(location.hash||'#home').slice(1);if(ui.view!==v)for(const k in gateSeen)if(k!==v)delete gateSeen[k];ui.view=V[v]?v:'home';render();scrollTo(0,0);const a=document.querySelector('nav a.on');if(a&&a.scrollIntoView)a.scrollIntoView({inline:'center',block:'nearest'})}
@@ -713,7 +763,21 @@ const busy=async(btn,fn)=>{if(btn){btn.disabled=true}try{await fn()}catch(e){toa
 const A={
  go(d){location.hash='#'+d.v},
  menu(){openSheet()},
- quick(d){openQuick(d.v)},gatego(d){gateSeen[d.v]=1;try{localStorage.setItem('nur-gate-'+d.v,today())}catch(e){}render();scrollTo(0,0)},
+ qtab(d){ui.qtab=d.v;render()},
+ qpg(d){const n=Math.min(604,Math.max(1,qpage()+num(d.n)));if(n===qpage())return;st().qpage=n;ui.qsel='';U.settings=Date.now();cache();clearTimeout(syncT);syncT=setTimeout(()=>Sync.run(),4000);render();scrollTo(0,0)},
+ qgo(d){st().qpage=Math.min(604,Math.max(1,num(d.v)));ui.qsel='';save('settings');scrollTo(0,0)},
+ qtj(){st().qtj=st().qtj===false;save('settings')},
+ qlang(d){const L=new Set(st().qtr||['en']);L.has(d.v)?L.delete(d.v):L.add(d.v);st().qtr=[...L];save('settings')},
+ async qfs(d){QT.size=Math.min(220,Math.max(70,QT.size+num(d.n)));await idb.set('qsize',QT.size);const m=$('#mushaf');if(m)m.style.setProperty('--qs',QT.size/100)},
+ qbm(){const s=st(),p=qpage();s.qbm=s.qbm||[];const i=s.qbm.findIndex(b=>b.p===p&&!b.k);if(i>=0)s.qbm.splice(i,1);else s.qbm.push({p,k:'',date:today()});save('settings')},
+ qbmdel(d){const[p,k]=d.v.split('|');st().qbm=(st().qbm||[]).filter(b=>!(String(b.p)===p&&(b.k||'')===k));save('settings')},
+ qay(d){ui.qsel=ui.qsel===d.k?'':d.k;document.querySelectorAll('.ay.sel,.trv.sel').forEach(e=>e.classList.remove('sel'));if(ui.qsel){document.querySelector('.ay[data-k="'+CSS.escape(d.k)+'"]')?.classList.add('sel');showAyBar(d.k)}else $('#aybar')?.remove()},
+ qaybm(d){const s=st();s.qbm=s.qbm||[];if(!s.qbm.some(b=>b.k===d.k))s.qbm.push({p:qpage(),k:d.k,date:today()});$('#aybar')?.remove();save('settings');toast('Ayah '+d.k+' bookmarked')},
+ qayplay(d){$('#aybar')?.remove();Q.play(+d.k.split(':')[0])},
+ async qaycopy(d){const v=(QT.cache[qpage()]||[]).find(x=>x.k===d.k);if(!v)return;const txt=QT.tj(v.t).replace(/<[^>]*>/g,'')+' ['+d.k+']';try{await navigator.clipboard.writeText(new DOMParser().parseFromString(txt,'text/html').body.textContent);toast('Copied')}catch(e){toast('Copy was blocked')}},
+ qread(){const r=S.daily.qread=S.daily.qread||{},a=r[today()]=r[today()]||[];const p=qpage();if(a.includes(p))return;a.push(p);S.daily.quran[today()]=num(S.daily.quran[today()])+1;save('daily');toast('Page counted · '+S.daily.quran[today()]+' of '+num(st().quranTarget)+' today')},
+ qdlall(){QT.downloadAll()},
+ quick(d){openQuick(d.v)},gatego(d){gateSeen[d.v]=1;if(d.v==='home')homeGateDone=true;try{localStorage.setItem('nur-gate-'+d.v,today())}catch(e){}render();scrollTo(0,0)},
  habit(d){const hb=S.daily.habits=S.daily.habits||{},x=hb[today()]=hb[today()]||{};x[d.id]=!x[d.id];save('daily')},
  habitdel(d){st().habits=habits().filter(x=>x.id!==d.id);save('settings')},
  ws(d){ui.ws=d.v;ui.wsadd=0;render()},wsadd(){ui.wsadd=1;render()},
@@ -793,6 +857,7 @@ const F={
  muhasaba(v,f){const m=S.daily.muhasaba=S.daily.muhasaba||{};m[f.dataset.d]={shukr:v.shukr||'',improve:v.improve||'',ist:v.ist||'',tomorrow:v.tomorrow||'',rate:num(v.rate),saved:1};save('daily');toast('Review saved — may Allah accept')},
  weekly(v,f){const w=S.daily.weekly=S.daily.weekly||{};w[f.dataset.w]=v.t;save('daily');toast('Reflection saved')},
  plan(v){const p=st().plan;p.inc=p.inc.map((x,i)=>({name:(v['in_'+i]||'').trim()||x.name,amt:num(v['ia_'+i]),cur:v['ic_'+i]||x.cur}));p.exp=p.exp.map((x,i)=>({cat:v['ec_'+i]||x.cat,amt:num(v['ea_'+i]),cur:v['ecur_'+i]||x.cur}));p.save={amt:num(v.sa),cur:v.sc};const cs=(v.cats||'').split(',').map(x=>x.trim()).filter(Boolean);if(cs.length)st().cats=cs;ui.planEdit=0;save('settings');toast('Plan saved')},
+ qgo(v){A.qgo({v:v.p})},
  intent(v){S.daily.intention[today()]=v.v.trim();save('daily');toast('Intention saved')},
  task(v){S.tasks.items.push({id:uid(),title:v.title.trim(),slot:v.slot,repeat:v.repeat,date:v.date||today(),time:v.time||'',done:{}});save('tasks');toast('Task added')},
  dhikr(v){const id=uid();S.daily.dhikr.items.push({id,name:v.name.trim(),ar:(v.ar||'').trim(),target:Math.max(1,num(v.target))});ui.dk=id;save('daily')},
@@ -818,6 +883,8 @@ const F={
 document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const f=A[b.dataset.a];if(f){e.preventDefault();f(b.dataset,b)}});
 document.addEventListener('submit',e=>{const f=e.target.closest('form[data-f]');if(!f)return;e.preventDefault();const fn=F[f.dataset.f];if(fn){fn(Object.fromEntries(new FormData(f)),f);if(f.dataset.close)closeSheet()}});
 document.addEventListener('change',e=>{const el=e.target;if(el.dataset.c==='bstatus'){const b=S.books.items.find(b=>b.id===el.dataset.id);if(b){b.status=el.value;if(el.value==='done'&&!b.finished)b.finished=today();save('books')}}
+ if(el.dataset.c==='qsur'){A.qgo({v:(C.surahPages||[])[+el.value-1]||1})}
+ if(el.dataset.c==='qjuz'){A.qgo({v:(C.juzPages||[])[+el.value-1]||1})}
  if(el.dataset.c==='reciter'){st().reciter=el.value;save('settings')}
  if(el.dataset.c==='bknew'&&el.files[0]){Reader.addFromFile(el.files[0]).catch(e=>toast(e.message))}
  if(el.dataset.c==='bkfile'&&el.files[0]){Reader.attach(el.dataset.id,el.files[0]).then(k=>{if(k){render();Reader.open(el.dataset.id)}}).catch(e=>toast(e.message))}
@@ -839,7 +906,7 @@ function checkLock(){if(!st().pin||unlocked()||$('.lock'))return;const o=documen
 /* ---------------- start ---------------- */
 (async()=>{
  applyLoaded(await idb.get('state'));
- await Promise.all([Sync.load(),Backup.load(),Notify.load(),Reader.load(),Q.load()]);
+ await Promise.all([Sync.load(),Backup.load(),Notify.load(),Reader.load(),Q.load(),QT.load()]);
  setNav(navOpen);route();checkLock();Notify.plan();await Sync.run();seedOnce();render();
  try{matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>render())}catch(e){}
  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});
