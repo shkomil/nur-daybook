@@ -1,6 +1,6 @@
 /* Nur service worker: keeps the app working offline. Bump VERSION on every release. */
-const VERSION='nur-v2.9.1';
-const FILES=['./','index.html','app.css','app.js','content.js','countries.js','leads-seed.json','leads-usa.json','maplibre-gl.css','manifest.webmanifest','jszip.min.js','epub.min.js','pdf.min.js','pdf.worker.min.js','xlsx.full.min.js',
+const VERSION='nur-v3.0.0';
+const FILES=['./','index.html','app.css','app.js','content.js','countries.js','leads-seed.json','leads-usa.json','leads-uae.json','maplibre-gl.css','manifest.webmanifest','jszip.min.js','epub.min.js','pdf.min.js','pdf.worker.min.js','xlsx.full.min.js',
  'icon-192.png','icon-512.png','icon-180.png',
  'amiri-quran-arabic-400-normal.woff2','amiri-arabic-400-normal.woff2','amiri-arabic-700-normal.woff2','amiri-latin-400-normal.woff2',
  'cormorant-garamond-latin-600-normal.woff2','cormorant-garamond-latin-ext-600-normal.woff2',
