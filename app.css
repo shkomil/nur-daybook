@@ -567,3 +567,6 @@ nav{overflow-y:auto}
 .ltli .x{position:absolute;right:0;top:2px}
 .ldot.fresh{animation:lpulse 1.6s ease-out infinite}@keyframes lpulse{0%{box-shadow:0 0 0 0 #2463ebaa}100%{box-shadow:0 0 0 14px #2463eb00}}
 .lcard{flex-shrink:0}
+.lppl{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden}.lpp{display:flex;flex-direction:column;gap:3px;padding:8px 12px;border-bottom:1px solid var(--line)}.lpp:last-child{border-bottom:0}
+.lpp .chip{min-height:28px;padding:2px 10px;font-size:12.5px;text-decoration:none}.lacts small{opacity:.8;font-weight:600}
+.tag.tier{font-weight:800}.tag.t1{background:#fef3c7;color:#92400e}.tag.t2{background:#dbeafe;color:#1e40af}.tag.t3{background:#e2e8f0;color:#334155}
