@@ -590,3 +590,23 @@ nav{overflow-y:auto}
 @media (max-width:900px){#dzmap{min-height:440px}#dzside{max-height:none}}
 @media (max-width:640px){.dzleg{display:none}#dzmap{min-height:380px}}
 .dzwh.sm{min-width:16px;height:16px;padding:0 3px;justify-content:center;border-radius:99px;font-size:10px}.dzwh.sm:not(.has){min-width:8px;height:8px;padding:0}
+/* DAFZA v2 */
+.dzoff{position:relative;overflow:hidden;padding-bottom:4px}.dzoff i{position:absolute;left:0;bottom:0;height:4px;width:var(--v);background:#22c55e}
+.dzwhi.est{background:#94a3b8;outline:1.5px dashed #fff}
+.dzqw{position:relative;flex:1 1 260px;min-width:0}.dzqw input{width:100%}
+.dzsug{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 10px 30px #0003;display:none;max-height:340px;overflow:auto}
+.dzsug.on{display:block}.dzsug button{display:flex;flex-direction:column;gap:1px;width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);background:none;padding:8px 12px;cursor:pointer;color:var(--ink)}.dzsug button span{font-size:12px;color:var(--mut)}.dzsug button:hover{background:color-mix(in srgb,#2463eb 8%,transparent)}
+.dzsep{width:1px;height:22px;background:var(--line);margin:0 4px}
+.dzb{display:inline-block;font-size:11px;font-weight:800;padding:1px 7px;border-radius:99px;color:var(--k);background:color-mix(in srgb,var(--k) 13%,transparent);white-space:nowrap}
+.dzrt{display:flex;align-items:center;gap:8px;justify-content:space-between}.dzrt b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dzsum{display:flex;gap:12px;flex-wrap:wrap;font-weight:800;font-size:13px;margin:8px 0 4px}
+.dzw{margin:6px 0}.dzw .chip b{margin-left:4px;opacity:.7}
+.dzfl{margin-bottom:8px}.dzflh{display:flex;justify-content:space-between;font-size:12px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--mut);padding:6px 2px;border-bottom:1px dashed var(--line);margin-bottom:5px;position:sticky;top:-8px;background:var(--card);z-index:1}
+.dzfl .dzrow{margin-bottom:5px}
+.dzbr .dzwl{display:flex;flex-wrap:wrap;gap:4px;margin-top:4px}.dzbr .dzwl i{font-style:normal;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,#2463eb 10%,transparent);color:var(--ink)}
+.dzbr>i{display:block;height:4px;border-radius:4px;margin-top:6px;background:color-mix(in srgb,var(--line) 70%,transparent);position:relative;overflow:hidden}.dzbr>i::after{content:"";position:absolute;inset:0 auto 0 0;width:var(--w);background:#22c55e}
+.dzwhs{display:flex;flex-wrap:wrap;gap:5px;padding:4px 2px}.dzwhs .chip{border-color:var(--c);min-height:28px;padding:2px 9px;font-size:12px}.dzwhs .chip b{margin-left:3px;color:var(--c)}
+.dzst{border-left:5px solid var(--k);background:color-mix(in srgb,var(--k) 9%,transparent);border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;gap:2px}.dzst b{color:var(--k)}.dzst span{font-size:12.5px;color:var(--mut)}
+.dzsrc{display:inline-block;font-size:11px;font-weight:700;padding:1px 6px;border-radius:6px;background:color-mix(in srgb,var(--ink) 8%,transparent);margin-right:3px}
+.dznote{margin-top:10px;border:1px solid #f59e0b66;background:#f59e0b14;border-radius:10px;padding:8px 12px;font-size:13px;display:flex;flex-direction:column;gap:4px}
+@media (max-width:640px){.dzsep{display:none}}
