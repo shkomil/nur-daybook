@@ -15,22 +15,15 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
- <symbol id="star" viewBox="0 0 40 40"><g fill="none" stroke="currentColor" stroke-width="1.6"><rect x="9" y="9" width="22" height="22"/><rect x="9" y="9" width="22" height="22" transform="rotate(45 20 20)"/><circle cx="20" cy="20" r="6.5"/></g><circle cx="20" cy="20" r="2.6" fill="currentColor"/></symbol>
- <symbol id="corner" viewBox="0 0 30 30"><g fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 27V10Q3 3 10 3H27"/><path d="M8 27V13Q8 8 13 8H27" opacity=".6"/></g><g transform="translate(3 3) scale(.3)"><rect x="9" y="9" width="22" height="22" fill="currentColor" transform="rotate(45 20 20)"/></g></symbol>
-</svg>
-<div class="app">
- <nav id="nav" aria-label="Sections">
-  <div class="navtop"><div class="brand"><div class="ar">نُور</div><small>My daybook</small></div><button class="iconbtn" data-a="navx" aria-label="Hide menu" title="Hide menu">«</button></div>
-  <div id="navl" style="display:contents"></div>
-  <div class="sync"><span class="dot" id="sd"></span><span id="st">Saved on this device</span></div>
- </nav>
- <button class="menufab" data-a="navo" aria-label="Show menu">☰ Menu</button>
- <main id="main"><p class="mut" style="text-align:center;padding:40px">Opening your daybook…</p></main>
-</div>
-<div id="ov"></div>
-<script src="content.js"></script>
-<script src="countries.js"></script>
-<script src="app.js"></script>
-</body>
-</html>
+<style>
+#entry{position:fixed;inset:0;overflow:auto;background:radial-gradient(ellipse at top,#fff9ec,#e5ecdf);color:#143f33;font:16px/1.5 system-ui;display:grid;place-items:center;padding:18px}
+#entry form{width:min(392px,100%);box-sizing:border-box;background:#fffefa;border:1px solid #d6d6bf;box-shadow:0 18px 80px #0d41251a;padding:34px;border-radius:24px}
+#entry header{text-align:center;color:#86662d;font:56px/1.3 serif}#entry h1{font:32px Georgia,serif;text-align:center;margin:8px 0 26px;color:#143f33}
+#entry input,#entry button{font:inherit;width:100%;padding:12px 14px;box-sizing:border-box;border:1px solid #b9cabd;border-radius:10px;margin:5px 0 16px;color:#143f33;background:white}
+#entry button{background:#104a39;color:white;cursor:pointer;margin:8px 0}#entry output{display:block;font-size:14px;color:#9b381f}#entry label{font-size:14px;font-weight:600;display:block}
+</style>
+<div id="entry"><form method="post" action="https://invalid.invalid/" id="enterNur"><header lang="ar">نُور</header><h1>Sign in to Nur</h1>
+<label>Email<input type="email" autocomplete="username" required id="emailNur"></label>
+<label>Password<input type="password" autocomplete="current-password" required id="pwNur"></label>
+<button disabled>Sign in</button><output role="status">Preparing sign-in…</output></form></div>
+<script src="login.js"></script></body></html>

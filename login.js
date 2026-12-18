@@ -1,0 +1,66 @@
+const api='https://mpeteeaomdjapddlkuhf.supabase.co',apikey='sb_publishable_FJmgiD_oBAwqeNgespSJ_w_Bt2iiAqC',digest='07353ce483911b92db89bfca824e82a7c70f2d31e8438a311656c19b796bfee8',objectPath='nur-owner-v1/'+digest+'.bin';
+(async()=>{
+const form=document.getElementById('enterNur'), message=form.querySelector('output'), button=form.querySelector('button');
+let token,deadline,channel,closing=false;
+const headers=()=>({apikey,Authorization:'Bearer '+token});
+const object=api+'/storage/v1/object/authenticated/'+objectPath;
+async function end(broadcast=true){
+ if(closing)return;
+ closing=true;
+ document.documentElement.style.visibility='hidden';
+ if(broadcast)channel?.postMessage('lock');
+ sessionStorage.removeItem('nur-ok');
+ try{await fetch(api+'/auth/v1/logout?scope=local',{method:'POST',headers:headers(),signal:AbortSignal.timeout(3500)})}catch{}
+ location.reload();
+}
+async function verify(){
+ if(!token||closing)return;
+ try{
+ if(Date.now()>=deadline)return end(false);
+ const r=await fetch(object,{method:'GET',headers:{...headers(),Range:'bytes=0-0'},cache:'no-store',signal:AbortSignal.timeout(8000)});
+ if(!r.ok)return end(false);
+ if(!closing)document.documentElement.style.visibility='';
+ }catch{end(false)}
+}
+if('serviceWorker' in navigator){
+ for(const reg of await navigator.serviceWorker.getRegistrations())if(reg.scope===new URL('./',location.href).href)await reg.unregister();
+}
+if('caches' in window)for(const k of await caches.keys())if(/^nur-v[0-9]/.test(k))await caches.delete(k);
+form.onsubmit=async event=>{
+ event.preventDefault();
+ if(button.disabled)return;
+ button.disabled=true;
+ message.textContent='Checking access…';
+ try{
+ const response=await fetch(api+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('emailNur').value.trim(),password:document.getElementById('pwNur').value}),signal:AbortSignal.timeout(20000)});
+ document.getElementById('pwNur').value='';
+ if(!response.ok)throw Error(response.status===429?'Too many attempts. Try again later.':'Sign-in failed. Check your email and password.');
+ const auth=await response.json();
+ token=auth.access_token;
+ deadline=Date.now()+Math.min(3600,Number(auth.expires_in)||3600)*1000;
+ const r=await fetch(object,{headers:headers(),cache:'no-store',signal:AbortSignal.timeout(45000)});
+ if(!r.ok)throw Error('This account cannot open the private daybook. Check access with the owner.');
+ const bytes=await r.arrayBuffer();
+ const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
+ if(hash!==digest)throw Error('The private file did not pass verification.');
+ const files=JSON.parse(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
+ if('BroadcastChannel' in window){channel=new BroadcastChannel('nur-owner-access');channel.onmessage=()=>end(false)}
+ setTimeout(()=>end(false),Math.max(0,deadline-Date.now()));
+ setInterval(verify,60000);
+ addEventListener('pagehide',()=>document.documentElement.style.visibility='hidden');
+ addEventListener('pageshow',e=>{if(e.persisted)verify()});
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)document.documentElement.style.visibility='hidden';else verify()});
+ document.body.innerHTML=files.body;
+ window.nurFiles=files;
+ document.getElementById('leaveNur').onclick=()=>end();
+ for(const name of ['content.js','countries.js','app.js']){
+ const script=document.createElement('script');script.textContent=files[name];document.body.append(script);script.remove();
+ }
+ }catch(error){
+ if(token){fetch(api+'/auth/v1/logout?scope=local',{method:'POST',headers:headers()}).catch(()=>{});token=null}
+ message.textContent=error.name==='Error'?error.message:'Could not open Nur. Check your connection and try again.';
+ button.disabled=false;
+ }
+};
+message.textContent='';button.disabled=false;
+})().catch(()=>{document.querySelector('#entry output').textContent='Please enable browser storage and reload.'});
