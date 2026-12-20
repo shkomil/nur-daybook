@@ -27,6 +27,7 @@ if('serviceWorker' in navigator){
 }
 if('caches' in window)for(const k of await caches.keys())if(/^nur-v[0-9]/.test(k))await caches.delete(k);
 const login=form.querySelector('#emailNur'),pw=form.querySelector('#pwNur');
+login.type='text';login.autocapitalize='none';login.spellcheck=false;login.parentElement.firstChild.textContent='Username or email';
 const change=new URLSearchParams(location.search).get('password')==='change';
 const link=document.createElement('a');
 link.href=change?'./':'?password=change';
@@ -36,7 +37,7 @@ form.append(link);
 if(change){
  form.querySelector('h1').textContent='Change password';
  pw.parentElement.firstChild.textContent='Current password';
- button.insertAdjacentHTML('beforebegin','<label>New password<input type="password" autocomplete="new-password" id="newNur" required minlength="8"></label><label>Confirm new password<input type="password" autocomplete="new-password" id="repeatNur" required minlength="8"></label><p style="font-size:14px">This changes your Nur sign-in and sync password. Your encryption passphrase stays the same.</p>');
+ button.insertAdjacentHTML('beforebegin','<label>New password<input type="password" autocomplete="new-password" id="newNur" required></label><label>Confirm new password<input type="password" autocomplete="new-password" id="repeatNur" required></label><p style="font-size:14px">This changes your Nur sign-in and sync password. Your encryption passphrase stays the same.</p>');
  button.textContent='Save new password';
 }
 form.onsubmit=async event=>{
@@ -46,9 +47,11 @@ form.onsubmit=async event=>{
  message.textContent='Checking access…';
  try{
  if(change&&form.querySelector('#newNur').value!==form.querySelector('#repeatNur').value)throw Error('New passwords do not match.');
- const response=await fetch(api+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('emailNur').value.trim(),password:document.getElementById('pwNur').value}),signal:AbortSignal.timeout(20000)});
+ const name=login.value.trim(),isNur=name.toLowerCase()==='nur';
+ if(!isNur&&!name.includes('@'))throw Error('Enter Nur or your account email.');
+ const response=await fetch(api+(isNur?'/functions/v1/nur-admin-login':'/auth/v1/token?grant_type=password'),{method:'POST',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({...(isNur?{username:'admin'}:{email:name}),password:pw.value}),signal:AbortSignal.timeout(20000)});
  document.getElementById('pwNur').value='';
- if(!response.ok)throw Error(response.status===429?'Too many attempts. Try again later.':'Sign-in failed. Check your email and password.');
+ if(!response.ok)throw Error(response.status===429?'Too many attempts. Try again later.':'Sign-in failed. Check your username and password.');
  const auth=await response.json();
  token=auth.access_token;
  deadline=Date.now()+Math.min(3600,Number(auth.expires_in)||3600)*1000;
@@ -57,7 +60,7 @@ form.onsubmit=async event=>{
  if(change){
  const result=await fetch(api+'/auth/v1/user',{method:'PUT',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({password:form.querySelector('#newNur').value}),signal:AbortSignal.timeout(20000)});
  form.reset();
- if(!result.ok)throw Error('Supabase could not update the password. Try a stronger, different password.');
+ if(!result.ok){const why=await result.json().catch(()=>({}));throw Error(why.code==='weak_password'?'Supabase requires a stronger password.':'Password could not be changed. Choose a different password and try again.');}
  await fetch(api+'/auth/v1/logout?scope=local',{method:'POST',headers:headers(),signal:AbortSignal.timeout(4000)}).catch(()=>{});
  token=null;form.replaceChildren();message.textContent='Password changed. Sign in with your new password.';form.append(message,link);return;
  }
