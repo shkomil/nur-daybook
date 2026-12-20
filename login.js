@@ -26,12 +26,26 @@ if('serviceWorker' in navigator){
  for(const reg of await navigator.serviceWorker.getRegistrations())if(reg.scope===new URL('./',location.href).href)await reg.unregister();
 }
 if('caches' in window)for(const k of await caches.keys())if(/^nur-v[0-9]/.test(k))await caches.delete(k);
+const login=form.querySelector('#emailNur'),pw=form.querySelector('#pwNur');
+const change=new URLSearchParams(location.search).get('password')==='change';
+const link=document.createElement('a');
+link.href=change?'./':'?password=change';
+link.textContent=change?'Back to sign in':'Change password';
+link.style.cssText='display:block;text-align:center;color:#164b39;margin-top:12px';
+form.append(link);
+if(change){
+ form.querySelector('h1').textContent='Change password';
+ pw.parentElement.firstChild.textContent='Current password';
+ button.insertAdjacentHTML('beforebegin','<label>New password<input type="password" autocomplete="new-password" id="newNur" required minlength="8"></label><label>Confirm new password<input type="password" autocomplete="new-password" id="repeatNur" required minlength="8"></label><p style="font-size:14px">This changes your Nur sign-in and sync password. Your encryption passphrase stays the same.</p>');
+ button.textContent='Save new password';
+}
 form.onsubmit=async event=>{
  event.preventDefault();
  if(button.disabled)return;
  button.disabled=true;
  message.textContent='Checking access…';
  try{
+ if(change&&form.querySelector('#newNur').value!==form.querySelector('#repeatNur').value)throw Error('New passwords do not match.');
  const response=await fetch(api+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({email:document.getElementById('emailNur').value.trim(),password:document.getElementById('pwNur').value}),signal:AbortSignal.timeout(20000)});
  document.getElementById('pwNur').value='';
  if(!response.ok)throw Error(response.status===429?'Too many attempts. Try again later.':'Sign-in failed. Check your email and password.');
@@ -40,6 +54,13 @@ form.onsubmit=async event=>{
  deadline=Date.now()+Math.min(3600,Number(auth.expires_in)||3600)*1000;
  const r=await fetch(object,{headers:headers(),cache:'no-store',signal:AbortSignal.timeout(45000)});
  if(!r.ok)throw Error('This account cannot open the private daybook. Check access with the owner.');
+ if(change){
+ const result=await fetch(api+'/auth/v1/user',{method:'PUT',headers:{...headers(),'Content-Type':'application/json'},body:JSON.stringify({password:form.querySelector('#newNur').value}),signal:AbortSignal.timeout(20000)});
+ form.reset();
+ if(!result.ok)throw Error('Supabase could not update the password. Try a stronger, different password.');
+ await fetch(api+'/auth/v1/logout?scope=local',{method:'POST',headers:headers(),signal:AbortSignal.timeout(4000)}).catch(()=>{});
+ token=null;form.replaceChildren();message.textContent='Password changed. Sign in with your new password.';form.append(message,link);return;
+ }
  const bytes=await r.arrayBuffer();
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),v=>v.toString(16).padStart(2,'0')).join('');
  if(hash!==digest)throw Error('The private file did not pass verification.');
