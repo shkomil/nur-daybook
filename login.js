@@ -1,4 +1,4 @@
-const api='https://mpeteeaomdjapddlkuhf.supabase.co',apikey='sb_publishable_FJmgiD_oBAwqeNgespSJ_w_Bt2iiAqC',digest='2c8cc0e7831b4955a4a903250b293c1d766389a859966f2d38b20dd269c473ed',objectPath='nur-owner-v1/'+digest+'.bin';
+const api='https://mpeteeaomdjapddlkuhf.supabase.co',apikey='sb_publishable_FJmgiD_oBAwqeNgespSJ_w_Bt2iiAqC',digest='2c72524771c7842a8dab250d22f4cc1672ccca76c3145c0e1aa6ffd1d1674b24',objectPath='nur-owner-v1/'+digest+'.bin';
 (async()=>{
 const form=document.getElementById('enterNur'), message=form.querySelector('output'), button=form.querySelector('button');
 const params=new URLSearchParams(location.hash.slice(1));
@@ -6,7 +6,7 @@ const recovery=params.get('type')==='recovery'&&!!params.get('access_token');
 const expired=params.has('error')||params.has('error_code');
 if(expired||params.has('access_token'))history.replaceState(null,'',location.pathname);
 const KEEP='nur-session',BUNDLE='nur-bundle';
-let token,refresh,expiresAt=0,timer,channel,closing=false,keep=false,opened=false;
+let token,refresh,expiresAt=0,timer,channel,closing=false,keep=false,opened=false,uid='',email='';
 const headers=()=>({apikey,Authorization:'Bearer '+token});
 const object=api+'/storage/v1/object/authenticated/'+objectPath;
 const store={get(){try{return JSON.parse(localStorage.getItem(KEEP)||'null')}catch{return null}},set(v){try{localStorage.setItem(KEEP,JSON.stringify(v))}catch{}},clear(){try{localStorage.removeItem(KEEP)}catch{}}};
@@ -22,8 +22,9 @@ async function end(broadcast=true,wipe=true){
  if(token)try{await fetch(api+'/auth/v1/logout?scope=local',{method:'POST',headers:headers(),signal:AbortSignal.timeout(3500)})}catch{}
  location.reload();
 }
+function who(t){try{const p=JSON.parse(atob(String(t).split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));uid=p.sub||uid;email=p.email||email}catch{}}
 function took(auth){
- token=auth.access_token;
+ token=auth.access_token;who(token);
  if(auth.refresh_token)refresh=auth.refresh_token;
  expiresAt=Date.now()+Math.min(3600,Number(auth.expires_in)||3600)*1000;
  if(keep&&refresh)store.set({r:refresh});
@@ -87,6 +88,8 @@ async function open(bytes){
  addEventListener('pageshow',e=>{if(e.persisted)verify()});
  document.addEventListener('visibilitychange',()=>{if(document.hidden)document.documentElement.style.visibility='hidden';else verify()});
  opened=true;
+ // The app's sync uses this same sign-in, so data follows the account to every device.
+ window.nurAuth={uid:()=>uid,email:()=>email,async token(){if(!token||Date.now()>=expiresAt-60000){const s=await renew();if(s==='denied'){end(false);throw Error('Please sign in again')}if(!token)throw Error('Offline')}return token}};
  document.body.innerHTML=files.body;
  window.nurFiles=files;
  document.getElementById('leaveNur').onclick=()=>end();
@@ -144,10 +147,14 @@ form.onsubmit=async event=>{
  const name=login.value.trim(),isNur=name.toLowerCase()==='nur';
  if(!isNur&&!name.includes('@'))throw Error('Enter Nur or your account email.');
  keep=!change&&!!form.querySelector('#keepNur')?.checked;
- const response=await fetch(api+(isNur?'/functions/v1/nur-admin-login':'/auth/v1/token?grant_type=password'),{method:'POST',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({...(isNur?{username:'admin'}:{email:name}),password:pw.value}),signal:AbortSignal.timeout(20000)});
+ const secret=pw.value;
+ const response=await fetch(api+(isNur?'/functions/v1/nur-admin-login':'/auth/v1/token?grant_type=password'),{method:'POST',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({...(isNur?{username:'admin'}:{email:name}),password:secret}),signal:AbortSignal.timeout(20000)});
  document.getElementById('pwNur').value='';
  if(!response.ok)throw Error(response.status===429?'Too many attempts. Try again later.':'Sign-in failed. Check your username and password.');
  took(await response.json());
+ // The "Nur" username returns no long-lived session, so get one with the account's own email to stay signed in.
+ if(keep&&!refresh&&isNur){try{if(!email){const u=await fetch(api+'/auth/v1/user',{headers:headers(),cache:'no-store',signal:AbortSignal.timeout(15000)});if(u.ok)email=(await u.json()).email||''}
+ if(email){const again=await fetch(api+'/auth/v1/token?grant_type=password',{method:'POST',headers:{apikey,'Content-Type':'application/json'},body:JSON.stringify({email,password:secret}),signal:AbortSignal.timeout(20000)});if(again.ok)took(await again.json())}}catch{}}
  if(!change){
  const r=await fetch(object,{method:'GET',headers:{...headers(),Range:'bytes=0-0'},cache:'no-store',signal:AbortSignal.timeout(20000)});
  if(!r.ok)throw Error('This account cannot open the private daybook. Check access with the owner.');
