@@ -1,4 +1,4 @@
-const api='https://mpeteeaomdjapddlkuhf.supabase.co',apikey='sb_publishable_FJmgiD_oBAwqeNgespSJ_w_Bt2iiAqC',digest='a10514681c5a19ea581c7e50c7178a09ba60ba1ca036658af843627fecc0e258',objectPath='nur-owner-v1/'+digest+'.bin';
+const api='https://mpeteeaomdjapddlkuhf.supabase.co',apikey='sb_publishable_FJmgiD_oBAwqeNgespSJ_w_Bt2iiAqC',digest='5a6300e6fdd19efa7cd1c25671b7a8ff560baacdeb2b55e3ba52e275abfaa14d',objectPath='nur-owner-v1/'+digest+'.bin';
 (async()=>{
 const form=document.getElementById('enterNur'), message=form.querySelector('output'), button=form.querySelector('button');
 const params=new URLSearchParams(location.hash.slice(1));
